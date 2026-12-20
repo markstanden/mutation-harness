@@ -41,16 +41,16 @@ export interface CliPorts {
 type ConfigCommand =
   "validate-config" | "audit" | "dry" | "summary" | "baseline";
 
-const CONFIG_COMMANDS: readonly string[] = [
+const CONFIG_COMMANDS: ReadonlySet<string> = new Set([
   "validate-config",
   "audit",
   "dry",
   "summary",
   "baseline",
-];
+]);
 
 function isConfigCommand(value: string): value is ConfigCommand {
-  return CONFIG_COMMANDS.includes(value);
+  return CONFIG_COMMANDS.has(value);
 }
 
 /** The CLI usage text. */

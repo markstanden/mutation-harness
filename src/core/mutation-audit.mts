@@ -62,7 +62,7 @@ export function mutationAuditUsage(): string {
 
 /** Quote one shell argument safely. */
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 /** Append configured StrykerJS arguments to a command string. */
@@ -337,13 +337,14 @@ function parseDryArgs(
   | { readonly kind: "help" }
   | { readonly kind: "error"; readonly message: string }
   | { readonly kind: "run" } {
-  for (const arg of args) {
-    if (arg === "--help" || arg === "-h") {
-      return { kind: "help" };
-    }
-    return { kind: "error", message: `unknown argument: ${arg}` };
+  const [arg] = args;
+  if (arg === undefined) {
+    return { kind: "run" };
   }
-  return { kind: "run" };
+  if (arg === "--help" || arg === "-h") {
+    return { kind: "help" };
+  }
+  return { kind: "error", message: `unknown argument: ${arg}` };
 }
 
 /**
