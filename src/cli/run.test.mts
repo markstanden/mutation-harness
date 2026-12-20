@@ -218,7 +218,7 @@ test("runCli validate-config accepts the default config path", () => {
   assert.equal(fake.stdout.join(""), '{"status":"ok"}\n');
 });
 
-test("runCli validate-config accepts --config with a relative path", () => {
+test("runCli validate-config accepts a relative --config path", () => {
   // Arrange
   const fake = fakePorts();
 
@@ -505,4 +505,32 @@ test("runCli command failures propagate their status", () => {
   // Assert
   assert.equal(status, 5);
   assert.match(fake.stderr.join(""), /coverage command failed \(status 5\)/u);
+});
+
+test("runCli compare --help prints usage without reading inputs", () => {
+  // Arrange
+  const fake = fakePorts({ files: {} });
+
+  // Act
+  const status = runCli(["compare", "--help"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.stdout.join(""), cliUsage());
+  assert.equal(fake.stderr.length, 0);
+});
+
+test("runCli compare rejects extra positional arguments", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(
+    ["compare", "/repo/before.json", "/repo/after.json", "out", "stray"],
+    fake.ports,
+  );
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(fake.stderr.join(""), /^usage: compare /u);
 });

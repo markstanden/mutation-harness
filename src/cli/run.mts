@@ -296,6 +296,10 @@ export function runCli(argv: readonly string[], ports: CliPorts): number {
     return 0;
   }
   if (subcommand === "compare") {
+    if (rest.some((arg) => isHelpArg(arg))) {
+      ports.process.writeStdout(cliUsage());
+      return 0;
+    }
     return runCompare(compareIo(ports, rest));
   }
   if (!isConfigCommand(subcommand)) {
