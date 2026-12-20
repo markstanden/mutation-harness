@@ -758,6 +758,114 @@ test("host launcher unpinned dotnet config uses latest dotnet image", (t) => {
   assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
 });
 
+test("host launcher summary honours a custom --config path", (t) => {
+  // Arrange
+  const customPath = "tools/mutation/alt.json";
+  const workspace = workspaceFor(t, {
+    configPath: customPath,
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+
+  // Act
+  const result = workspace.run(["summary", "--config", customPath]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-3), ["summary", "--config", customPath]);
+});
+
+test("host launcher audit rejects --config without a path", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--config"]);
+
+  // Assert
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--config requires a path/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher dry --help prints usage without calling podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["dry", "--help"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /^usage: mutation-harness /u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher compare --help prints usage without calling podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["compare", "--help"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /^usage: mutation-harness /u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher version reports no image outside a repository", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["--version"], { FAKE_GIT_ROOT: "" });
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "mutation-harness unknown\nimage none\n");
+});
+
+test("host launcher version reports an unpinned dotnet default", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      dotnet: [
+        {
+          name: "Core",
+          testProjectDir: "tests/Example.Core.Tests",
+          configPath: "tools/mutation/stryker-core.json",
+        },
+      ],
+    },
+  });
+
+  // Act
+  const result = workspace.run(["version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(
+    result.stdout,
+    `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`,
+  );
+});
+
+test("host launcher version reports an invalid pin", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1, image: "ghcr.io/example/image:latest" },
+  });
+
+  // Act
+  const result = workspace.run(["version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "mutation-harness unknown\nimage invalid\n");
+});
+
 test("host launcher version reports the launcher revision and image pin", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
@@ -922,7 +1030,7 @@ test("host launcher update rejects a non-release argument before podman", (t) =>
   assert.equal(result.calls.length, 0);
 });
 
-test("host launcher update fails loudly when no release tag resolves", (t) => {
+test("host launcher update fails when no release tag resolves", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
 
@@ -932,5 +1040,90 @@ test("host launcher update fails loudly when no release tag resolves", (t) => {
   // Assert
   assert.equal(result.status, 1);
   assert.match(result.stderr, /cannot resolve latest release tag/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher update fails when the image pull fails", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "7777777777777777777777777777777777777777\trefs/tags/v1.2.0",
+    FAKE_PULL_STATUS: "1",
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no published image for/u);
+  assert.equal(workspace.readConfig().image, OLD_IMAGE);
+});
+
+test("host launcher update fails when the pulled image has no digest", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "8888888888888888888888888888888888888888\trefs/tags/v1.2.0",
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /cannot resolve image digest/u);
+  assert.equal(workspace.readConfig().image, OLD_IMAGE);
+});
+
+test("host launcher update rejects a malformed pulled digest", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "9999999999999999999999999999999999999999\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:abc`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid image digest/u);
+  assert.equal(workspace.readConfig().image, OLD_IMAGE);
+});
+
+test("host launcher update refuses a missing consumer config", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+  rmSync(workspace.configPath);
+
+  // Act
+  const result = workspace.run(["update", "latest"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /run from a consumer repository/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher update refuses offline", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["update", "latest"], {
+    MUTATION_OFFLINE: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /update needs the network/u);
   assert.equal(result.calls.length, 0);
 });

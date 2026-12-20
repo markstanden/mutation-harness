@@ -353,6 +353,61 @@ for (const invalid of ["not-a-sha", "v1.2", "v1.2.3.4", "latest"]) {
   });
 }
 
+test("installer --help prints usage", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--help"],
+    });
+
+    // Assert
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /^usage: install\.sh /u);
+  });
+});
+
+test("installer rejects --rev without a value", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev"],
+    });
+
+    // Assert
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--rev requires a value/u);
+  });
+});
+
+test("installer fails when no release tag resolves", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: standaloneScript(fixture),
+      args: [],
+      env: { MUTATION_HARNESS_BIN_DIR: fixture.bin },
+    });
+
+    // Assert
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /cannot resolve a release tag/u);
+  });
+});
+
 test("the embedded checksum matches cli/mutation-harness", async () => {
   // Arrange
   const expected = createHash("sha256")
