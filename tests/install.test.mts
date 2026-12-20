@@ -162,8 +162,6 @@ const standaloneScript = (fixture: Fixture): string =>
 const installedPath = (fixture: Fixture): string =>
   join(fixture.bin, "mutation-harness");
 
-// Why use process-spawn here: the installed launcher is spawned after install,
-// because the baked revision it reports is the behaviour.
 test("installs the launcher and bakes the release tag", async () => {
   await withFixture(async (fixture) => {
     // Arrange
@@ -187,9 +185,27 @@ test("installs the launcher and bakes the release tag", async () => {
     const content = await readFile(target, "utf8");
     assert.ok(content.includes(`LAUNCHER_REV="${REV}"`));
     assert.equal((await stat(target)).mode & 0o777, 0o755);
+  });
+});
+
+// Why use process-spawn here: the installed launcher is spawned after install,
+// because the baked revision it reports is the behaviour.
+test("the installed launcher reports the baked release tag", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev", REV],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+      },
+    });
 
     // Act
-    const version = spawnSync(target, ["--version"], {
+    const version = spawnSync(installedPath(fixture), ["--version"], {
       encoding: "utf8",
       env: {
         HOME: fixture.home,

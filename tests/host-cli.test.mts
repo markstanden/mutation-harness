@@ -904,6 +904,18 @@ test("host launcher update latest resolves the newest release tag and pin digest
     result.stdout,
     new RegExp(newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
   );
+});
+
+test("host launcher update installs the launcher at the release tag", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "1111111111111111111111111111111111111111\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+  const update = workspace.run(["update", "latest"], env);
 
   // Act
   const version = workspace.run(["--version"], {
@@ -911,15 +923,9 @@ test("host launcher update latest resolves the newest release tag and pin digest
   });
 
   // Assert
+  assert.equal(update.status, 0, update.stderr);
   assert.equal(version.status, 0);
   assert.match(version.stdout, /^mutation-harness v1\.2\.0\n/u);
-  assert.match(
-    version.stdout,
-    new RegExp(
-      `^image ${newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`,
-      "mu",
-    ),
-  );
 });
 
 test("host launcher update pins an unpinned config on the default node image", (t) => {
