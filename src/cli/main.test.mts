@@ -5,12 +5,13 @@ import { test } from "node:test";
 
 import { cliUsage } from "./run.mts";
 
-test("main entry prints usage and exits zero for --help", async () => {
+test("main entry prints usage after --help and sets exit code zero", async () => {
   // Arrange
   const originalArgv = [...process.argv];
   const originalExitCode = process.exitCode;
   const originalWrite = process.stdout.write.bind(process.stdout);
   const chunks: string[] = [];
+  let exitCode: number | string | null | undefined;
   process.argv = ["node", "/opt/mutation-harness/src/cli/main.mts", "--help"];
   process.stdout.write = ((chunk: string | Uint8Array) => {
     chunks.push(String(chunk));
@@ -20,12 +21,13 @@ test("main entry prints usage and exits zero for --help", async () => {
     // Act
     await import("./main.mts");
   } finally {
+    exitCode = process.exitCode;
     process.stdout.write = originalWrite;
     process.argv = originalArgv;
+    process.exitCode = originalExitCode;
   }
 
   // Assert
   assert.equal(chunks.join(""), cliUsage());
-  assert.equal(process.exitCode, 0);
-  process.exitCode = originalExitCode;
+  assert.equal(exitCode, 0);
 });

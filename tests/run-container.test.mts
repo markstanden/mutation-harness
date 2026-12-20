@@ -402,7 +402,7 @@ test("run-container fails when removing a stale container fails", (t) => {
   );
 });
 
-test("run-container fails when the image is missing with a pull hint", (t) => {
+test("run-container fails for a missing image, printing a pull hint", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
 

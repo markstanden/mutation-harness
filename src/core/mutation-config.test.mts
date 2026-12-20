@@ -5,8 +5,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  DEFAULT_DRY_ARGS,
-  DEFAULT_FORCE_ARGS,
   parseMutationConfig,
   parseMutationConfigText,
 } from "./mutation-config.mts";
@@ -75,8 +73,8 @@ test("parseMutationConfig applies default Stryker arguments when omitted", () =>
         }
       : null;
   assert.deepEqual(args, {
-    forceArgs: DEFAULT_FORCE_ARGS,
-    dryArgs: DEFAULT_DRY_ARGS,
+    forceArgs: ["--force"],
+    dryArgs: ["--dryRunOnly"],
   });
 });
 
@@ -237,7 +235,7 @@ test("parseMutationConfigText parses valid JSON config", () => {
   });
 });
 
-test("parseMutationConfigText reports malformed JSON with stable prefix", () => {
+test("parseMutationConfigText reports a stable prefix for malformed JSON", () => {
   // Act
   const result = parseMutationConfigText("{not json");
 

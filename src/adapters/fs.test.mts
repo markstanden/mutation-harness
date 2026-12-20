@@ -18,17 +18,30 @@ function withTempDir(run: (root: string) => void): void {
   }
 }
 
-test("nodeFs writeFile, readFile and exists operate on a file", () => {
+test("nodeFs writeFile writes UTF-8 content", () => {
   // Arrange
   withTempDir((root) => {
     const path = join(root, "a.txt");
 
     // Act
-    nodeFs.writeFile(path, "hello\n");
+    nodeFs.writeFile(path, "héllo\n");
 
     // Assert
-    assert.equal(nodeFs.exists(path), true);
-    assert.equal(nodeFs.readFile(path), "hello\n");
+    assert.equal(readFileSync(path, "utf8"), "héllo\n");
+  });
+});
+
+test("nodeFs readFile returns the file's UTF-8 content", () => {
+  // Arrange
+  withTempDir((root) => {
+    const path = join(root, "a.txt");
+    writeFileSync(path, "héllo\n");
+
+    // Act
+    const content = nodeFs.readFile(path);
+
+    // Assert
+    assert.equal(content, "héllo\n");
   });
 });
 
