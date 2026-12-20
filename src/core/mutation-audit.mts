@@ -377,7 +377,7 @@ export function runMutationDryCli(
     return 2;
   }
   const shellCommand = appendShellArgs(stryker.command, stryker.dryArgs);
-  const result = environment.runner("/bin/sh", ["-c", shellCommand], {
+  const result = environment.runner(SHELL_PATH, ["-c", shellCommand], {
     cwd: strykerCwd(environment.root, stryker.cwd),
     env: {
       ...environment.env,

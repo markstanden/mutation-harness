@@ -5,8 +5,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  BASH_PATH,
-  SHELL_PATH,
   mutationAuditUsage,
   runMutationAuditCli,
   runMutationDryCli,
@@ -256,7 +254,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
     })),
     [
       {
-        command: SHELL_PATH,
+        command: "/bin/sh",
         args: ["-c", "npm run test:coverage"],
         cwd: "/repo",
         env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "4" },
@@ -285,7 +283,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
         stream: true,
       },
       {
-        command: BASH_PATH,
+        command: "/bin/bash",
         args: [
           "-o",
           "pipefail",
@@ -327,7 +325,7 @@ test("runMutationAuditCli force run appends forceArgs only to StrykerJS", () => 
   assert.ok(dotnet);
   assert.equal(dotnet.args.includes("--force"), false);
   assert.match(String(dotnet.args.at(-1)), /16/u);
-  const bash = fake.calls.find((call) => call.command === BASH_PATH);
+  const bash = fake.calls.find((call) => call.command === "/bin/bash");
   assert.ok(bash);
   assert.equal(
     bash.args[3],
@@ -424,7 +422,7 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "coverage command failure",
     fail: (command, args) =>
-      command === SHELL_PATH && args[0] === "-c"
+      command === "/bin/sh" && args[0] === "-c"
         ? {
             status: 9,
             stdout: "",
@@ -456,7 +454,7 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "StrykerJS script failure",
     fail: (command) =>
-      command === BASH_PATH
+      command === "/bin/bash"
         ? { status: 7, stdout: "", stderr: "stryker-js boom\n" }
         : undefined,
     expectedStatus: 7,
@@ -522,7 +520,7 @@ test("runMutationAuditCli surfaces child stderr and spawn error on step failure"
   // Arrange
   const fake = fakeEnvironment({
     fail: (command, args) =>
-      command === SHELL_PATH && args[0] === "-c"
+      command === "/bin/sh" && args[0] === "-c"
         ? {
             status: 3,
             stdout: "",
@@ -560,7 +558,7 @@ test("runMutationAuditCli summary failure stops before baseline", () => {
   assert.equal(fake.writes.size, 0);
 });
 
-test("runMutationDryCli runs only the dry command with dryArgs", () => {
+test("runMutationDryCli appends configured dryArgs to the dry command", () => {
   // Arrange
   const fake = fakeEnvironment({ config: MIXED_CONFIG });
 
@@ -583,7 +581,7 @@ test("runMutationDryCli runs only the dry command with dryArgs", () => {
   ]);
 });
 
-test("runMutationDryCli returns the dry command failure status with diagnostics", () => {
+test("runMutationDryCli reports diagnostics for a failing dry command", () => {
   // Arrange
   const fake = fakeEnvironment({
     config: MIXED_CONFIG,
