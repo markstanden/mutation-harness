@@ -1,0 +1,14 @@
+FROM docker.io/library/node:26-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git procps \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY package.json /opt/mutation-harness/package.json
+COPY src /opt/mutation-harness/src
+
+WORKDIR /work
+RUN chown node:node /work
+ENV HOME=/tmp
+USER node
+ENTRYPOINT ["node", "/opt/mutation-harness/src/cli/main.mts"]
