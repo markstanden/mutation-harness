@@ -348,6 +348,139 @@ test("runSummary fails on a missing lcov report", () => {
   );
 });
 
+test("runSummary succeeds for a stryker-only config without coverage or lcov", () => {
+  // Arrange
+  const { io, writes } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: { ".mutation-testing/report.json": REPORT },
+  });
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    writes.has("/repo/.mutation-testing/summary/module-summary.md"),
+    true,
+  );
+});
+
+test("runSummary uses an existing lcov for a stryker-only config", () => {
+  // Arrange
+  const { io, writes } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: {
+      ".mutation-testing/report.json": REPORT,
+      ".mutation-testing/lcov.info":
+        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    },
+  });
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.match(
+    writes.get("/repo/.mutation-testing/summary/module-summary.md") ?? "",
+    /\| 1 \| 1 \|/u,
+  );
+});
+
+test("runSummary fails when the optional lcov cannot be read", () => {
+  // Arrange
+  const { io, logs } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: {
+      ".mutation-testing/report.json": REPORT,
+      ".mutation-testing/lcov.info": "SF:src/core/a.mts\n",
+    },
+  });
+  const originalRead = io.readFile;
+  io.readFile = (path) => {
+    if (path.endsWith("lcov.info")) {
+      throw new Error("disk error");
+    }
+    return originalRead(path);
+  };
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 1);
+  assert.match(logs[0] ?? "", /Failed to read .*disk error/u);
+});
+
+test("runSummary fails when the optional run log cannot be read", () => {
+  // Arrange
+  const { io, logs } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: {
+      ".mutation-testing/report.json": REPORT,
+      ".mutation-testing/run.log": "net 1 ms",
+    },
+  });
+  const originalRead = io.readFile;
+  io.readFile = (path) => {
+    if (path.endsWith("run.log")) {
+      throw new Error("disk error");
+    }
+    return originalRead(path);
+  };
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 1);
+  assert.match(logs[0] ?? "", /Failed to read .*run\.log: .*disk error/u);
+});
+
+test("runBaseline succeeds for a stryker-only config without lcov", () => {
+  // Arrange
+  const { io, writes } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: { ".mutation-testing/report.json": REPORT },
+  });
+
+  // Act
+  const status = runBaseline(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.match(
+    writes.get("/repo/tools/mutation/BASELINE.md") ?? "",
+    /## Script audit/u,
+  );
+});
+
+test("runBaseline fails when the optional run log cannot be read", () => {
+  // Arrange
+  const { io, logs } = reportHarness({
+    config: { schemaVersion: 1, stryker: STRYKER },
+    files: {
+      ".mutation-testing/report.json": REPORT,
+      ".mutation-testing/run.log": "net 1 ms",
+    },
+  });
+  const originalRead = io.readFile;
+  io.readFile = (path) => {
+    if (path.endsWith("run.log")) {
+      throw new Error("disk error");
+    }
+    return originalRead(path);
+  };
+
+  // Act
+  const status = runBaseline(io);
+
+  // Assert
+  assert.equal(status, 1);
+  assert.match(logs[0] ?? "", /Failed to read .*run\.log: .*disk error/u);
+});
+
 test("runBaseline renders .NET targets and the script audit and writes BASELINE.md", () => {
   // Arrange
   const { io, writes, logs } = reportHarness();
@@ -595,3 +728,114 @@ test("runCompare fails on a missing after ledger", () => {
   assert.equal(status, 1);
   assert.match(logs[0] ?? "", /Missing survivor ledger after\.csv/u);
 });
+
+test("runCompare rejects more than three arguments", () => {
+  // Arrange
+  const { io, logs } = compareHarness({
+    argv: ["before.json", "after.json", "out", "stray"],
+  });
+
+  // Act
+  const status = runCompare(io);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(logs[0] ?? "", /^error usage: compare /u);
+});
+
+test("runCompare accepts reports with testFiles entries", () => {
+  // Arrange
+  const valid = JSON.stringify({
+    files: {},
+    testFiles: {
+      "a.test.mts": { tests: [{ id: "1", name: "a" }] },
+      "b.test.mts": {},
+    },
+  });
+  const { io, logs } = compareHarness({
+    argv: ["before.json", "after.json"],
+    files: { "before.json": valid, "after.json": valid },
+  });
+
+  // Act
+  const status = runCompare(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.match(logs[0] ?? "", /^added=0 removed=0/u);
+});
+
+// Why not use property here: fixed malformed report shapes pin each validation branch and diagnostic, not generated JSON.
+for (const row of [
+  {
+    scenario: "a null report",
+    content: "null",
+    fragment: "expected a JSON object",
+  },
+  {
+    scenario: "an array report",
+    content: "[]",
+    fragment: "expected a JSON object",
+  },
+  {
+    scenario: "a primitive report",
+    content: "1",
+    fragment: "expected a JSON object",
+  },
+  {
+    scenario: "a missing files map",
+    content: "{}",
+    fragment: "expected files to be an object",
+  },
+  {
+    scenario: "a null files map",
+    content: '{"files":null}',
+    fragment: "expected files to be an object",
+  },
+  {
+    scenario: "a null file entry",
+    content: '{"files":{"a.mts":null}}',
+    fragment: "expected a mutants array on a.mts",
+  },
+  {
+    scenario: "a non-array mutants value",
+    content: '{"files":{"a.mts":{"mutants":"no"}}}',
+    fragment: "expected a mutants array on a.mts",
+  },
+  {
+    scenario: "a non-object testFiles map",
+    content: '{"files":{},"testFiles":[]}',
+    fragment: "expected testFiles to be an object",
+  },
+  {
+    scenario: "a null test file entry",
+    content: '{"files":{},"testFiles":{"a.test.mts":null}}',
+    fragment: "expected a tests array on a.test.mts",
+  },
+  {
+    scenario: "a non-array tests value",
+    content: '{"files":{},"testFiles":{"a.test.mts":{"tests":"no"}}}',
+    fragment: "expected a tests array on a.test.mts",
+  },
+]) {
+  test(`runCompare rejects a report with ${row.scenario}`, () => {
+    // Arrange
+    const { io, logs } = compareHarness({
+      argv: ["before.json", "after.json"],
+      files: { "before.json": row.content, "after.json": REPORT },
+    });
+
+    // Act
+    const status = runCompare(io);
+
+    // Assert
+    assert.equal(status, 1);
+    assert.match(
+      logs[0] ?? "",
+      new RegExp(
+        `^error Invalid mutation report before\\.json: ${row.fragment}`,
+        "u",
+      ),
+    );
+  });
+}

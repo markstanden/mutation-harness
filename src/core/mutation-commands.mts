@@ -20,6 +20,8 @@ const LCOV_COPY = ".mutation-testing/lcov.info";
 const RUN_LOG = ".mutation-testing/run.log";
 const SUMMARY_DIR = ".mutation-testing/summary";
 const BASELINE_PATH = "tools/mutation/BASELINE.md";
+const COMPARE_USAGE =
+  "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]";
 
 /** One command result with captured output. */
 export interface MutationCommandResult {
@@ -151,6 +153,47 @@ function readRequiredText(
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function filesShapeError(files: unknown): string | null {
+  if (!isRecord(files)) {
+    return "expected files to be an object";
+  }
+  for (const [file, entry] of Object.entries(files)) {
+    if (!isRecord(entry) || !Array.isArray(entry.mutants)) {
+      return `expected a mutants array on ${file}`;
+    }
+  }
+  return null;
+}
+
+function testFilesShapeError(testFiles: unknown): string | null {
+  if (testFiles === undefined) {
+    return null;
+  }
+  if (!isRecord(testFiles)) {
+    return "expected testFiles to be an object";
+  }
+  for (const [file, entry] of Object.entries(testFiles)) {
+    if (
+      !isRecord(entry) ||
+      (entry.tests !== undefined && !Array.isArray(entry.tests))
+    ) {
+      return `expected a tests array on ${file}`;
+    }
+  }
+  return null;
+}
+
+function reportShapeError(value: unknown): string | null {
+  if (!isRecord(value)) {
+    return "expected a JSON object";
+  }
+  return filesShapeError(value.files) ?? testFilesShapeError(value.testFiles);
+}
+
 function readReport(io: ReportFileIo, path: string): MutationReport | null {
   const text = readRequiredText(
     io,
@@ -160,12 +203,19 @@ function readReport(io: ReportFileIo, path: string): MutationReport | null {
   if (text === null) {
     return null;
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as MutationReport;
+    parsed = JSON.parse(text);
   } catch (error) {
     io.error(`Invalid mutation report ${path}: ${String(error)}`);
     return null;
   }
+  const shapeError = reportShapeError(parsed);
+  if (shapeError !== null) {
+    io.error(`Invalid mutation report ${path}: ${shapeError}`);
+    return null;
+  }
+  return parsed as MutationReport;
 }
 
 function readLcov(io: ReportFileIo, path: string): string | null {
@@ -213,12 +263,37 @@ export function runCoverage(io: CoverageIo): number {
  * @param io The report effects.
  * @returns The dry-run net time in milliseconds, or null when no log exists.
  */
-function dryRunNetMs(io: ReportFileIo & { root: string }): number | null {
+type OptionalNumber =
+  | { readonly kind: "ok"; readonly value: number | null }
+  | { readonly kind: "error" };
+
+function dryRunNetMs(io: ReportFileIo & { root: string }): OptionalNumber {
   const logPath = repoPath(io.root, RUN_LOG);
   if (!io.exists(logPath)) {
-    return null;
+    return { kind: "ok", value: null };
   }
-  return parseDryRunNetMs(io.readFile(logPath));
+  try {
+    return { kind: "ok", value: parseDryRunNetMs(io.readFile(logPath)) };
+  } catch (error) {
+    io.error(`Failed to read ${logPath}: ${String(error)}`);
+    return { kind: "error" };
+  }
+}
+
+type TextResult =
+  { readonly kind: "ok"; readonly text: string } | { readonly kind: "error" };
+
+function readScriptLcov(io: ReportIo): TextResult {
+  const lcovPath = repoPath(io.root, LCOV_COPY);
+  if (io.config.coverage !== undefined) {
+    const lcov = readLcov(io, lcovPath);
+    return lcov === null ? { kind: "error" } : { kind: "ok", text: lcov };
+  }
+  if (!io.exists(lcovPath)) {
+    return { kind: "ok", text: "" };
+  }
+  const lcov = readRequiredText(io, lcovPath, "");
+  return lcov === null ? { kind: "error" } : { kind: "ok", text: lcov };
 }
 
 /**
@@ -239,15 +314,18 @@ export function runSummary(io: ReportIo): number {
   if (report === null) {
     return 1;
   }
-  const lcovPath = repoPath(io.root, LCOV_COPY);
-  const lcov = readLcov(io, lcovPath);
-  if (lcov === null) {
+  const lcov = readScriptLcov(io);
+  if (lcov.kind === "error") {
+    return 1;
+  }
+  const dryRun = dryRunNetMs(io);
+  if (dryRun.kind === "error") {
     return 1;
   }
   const summary = summariseMutation({
     report,
-    lcov,
-    dryRunNetMs: dryRunNetMs(io),
+    lcov: lcov.text,
+    dryRunNetMs: dryRun.value,
   });
   const outDir = repoPath(io.root, SUMMARY_DIR);
   io.mkdir(outDir);
@@ -259,14 +337,7 @@ export function runSummary(io: ReportIo): number {
   return 0;
 }
 
-/**
- * Render the committed mutation baseline from the configured reports, fresh
- * lcov and optional run log.
- *
- * @param io The root, config and effects to use.
- * @returns Zero on success or one when a required report is missing or malformed.
- */
-export function runBaseline(io: ReportIo): number {
+function readDotNetReports(io: ReportIo): NamedMutationReport[] | null {
   const dotnet: NamedMutationReport[] = [];
   for (const target of io.config.dotnet ?? []) {
     const path = repoPath(
@@ -275,33 +346,65 @@ export function runBaseline(io: ReportIo): number {
     );
     const report = readReport(io, path);
     if (report === null) {
-      return 1;
+      return null;
     }
     dotnet.push({ name: target.name, report });
   }
+  return dotnet;
+}
 
-  let scripts: MutationReport | undefined;
-  let lcov: string | undefined;
-  if (io.config.stryker !== undefined) {
-    const reportPath = repoPath(io.root, io.config.stryker.report);
-    const report = readReport(io, reportPath);
-    if (report === null) {
-      return 1;
+type ScriptBaselineData =
+  | {
+      readonly kind: "ok";
+      readonly scripts?: MutationReport;
+      readonly lcov?: string;
     }
-    scripts = report;
-    const lcovPath = repoPath(io.root, LCOV_COPY);
-    const read = readLcov(io, lcovPath);
-    if (read === null) {
-      return 1;
-    }
-    lcov = read;
+  | { readonly kind: "error" };
+
+function readScriptBaselineData(io: ReportIo): ScriptBaselineData {
+  if (io.config.stryker === undefined) {
+    return { kind: "ok" };
   }
+  const reportPath = repoPath(io.root, io.config.stryker.report);
+  const scripts = readReport(io, reportPath);
+  if (scripts === null) {
+    return { kind: "error" };
+  }
+  const lcov = readScriptLcov(io);
+  if (lcov.kind === "error") {
+    return { kind: "error" };
+  }
+  return { kind: "ok", scripts, lcov: lcov.text };
+}
 
+/**
+ * Render the committed mutation baseline from the configured reports, fresh
+ * lcov and optional run log.
+ *
+ * @param io The root, config and effects to use.
+ * @returns Zero on success or one when a required report is missing or malformed.
+ */
+export function runBaseline(io: ReportIo): number {
+  const dotnet = readDotNetReports(io);
+  if (dotnet === null) {
+    return 1;
+  }
+  const script = readScriptBaselineData(io);
+  if (script.kind === "error") {
+    return 1;
+  }
+  const dryRun = dryRunNetMs(io);
+  if (dryRun.kind === "error") {
+    return 1;
+  }
   const markdown = renderMutationBaseline(
-    { dotnet, ...(scripts === undefined ? {} : { scripts }) },
     {
-      ...(lcov === undefined ? {} : { lcov }),
-      dryRunNetMs: dryRunNetMs(io),
+      dotnet,
+      ...(script.scripts === undefined ? {} : { scripts: script.scripts }),
+    },
+    {
+      ...(script.lcov === undefined ? {} : { lcov: script.lcov }),
+      dryRunNetMs: dryRun.value,
     },
   );
   const outPath = repoPath(io.root, BASELINE_PATH);
@@ -375,10 +478,12 @@ function compareLedgerFiles(
  */
 export function runCompare(io: CompareIo): number {
   const [beforePath, afterPath, outDir] = io.argv;
-  if (beforePath === undefined || afterPath === undefined) {
-    io.error(
-      "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]",
-    );
+  if (
+    beforePath === undefined ||
+    afterPath === undefined ||
+    io.argv.length > 3
+  ) {
+    io.error(COMPARE_USAGE);
     return 2;
   }
   const beforeIsReport = beforePath.endsWith(".json");
