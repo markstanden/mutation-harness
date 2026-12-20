@@ -1,0 +1,508 @@
+// Tests for src/cli/run.mts: argument parsing, validation ordering and
+// command wiring over fake adapters.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { EnvPort } from "../adapters/env.mts";
+import type { FileSystemPort } from "../adapters/fs.mts";
+import type { ProcessPort } from "../adapters/process.mts";
+import type { SubprocessPort } from "../adapters/subprocess.mts";
+import type {
+  MutationCommandOptions,
+  MutationCommandResult,
+} from "../core/mutation-commands.mts";
+import { cliUsage, runCli, type CliPorts } from "./run.mts";
+
+const CONFIG_JSON = JSON.stringify({
+  schemaVersion: 1,
+  coverage: { command: "npm run test:coverage" },
+  stryker: {
+    cwd: ".",
+    command: "stryker run",
+    report: ".mutation-testing/report.json",
+    forceArgs: ["--force"],
+    dryArgs: ["--dryRunOnly"],
+  },
+});
+
+const REPORT = JSON.stringify({
+  files: {
+    "src/core/a.mts": {
+      mutants: [
+        {
+          mutatorName: "ConditionalExpression",
+          replacement: "false",
+          status: "Survived",
+          location: { start: { line: 10, column: 5 } },
+        },
+      ],
+    },
+  },
+});
+
+interface Call {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly options?: MutationCommandOptions;
+}
+
+function fakePorts({
+  cwd = "/repo",
+  files = {
+    "/repo/tools/mutation/mutation.config.json": CONFIG_JSON,
+    "/repo/tools/mutation/custom.json": CONFIG_JSON,
+    "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    "/repo/.mutation-testing/report.json": REPORT,
+    "/repo/.mutation-testing/lcov.info":
+      "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    "/repo/before.json": REPORT,
+    "/repo/after.json": REPORT,
+  } as Record<string, string>,
+  env = { PATH: "/usr/bin" } as NodeJS.ProcessEnv,
+  subprocess = {
+    status: 0,
+    stdout: "",
+    stderr: "",
+  } as MutationCommandResult,
+  readThrows = false,
+}: {
+  cwd?: string;
+  files?: Record<string, string>;
+  env?: NodeJS.ProcessEnv;
+  subprocess?: MutationCommandResult;
+  readThrows?: boolean;
+} = {}): {
+  ports: CliPorts;
+  stdout: string[];
+  stderr: string[];
+  calls: Call[];
+  exits: number[];
+  writes: Map<string, string>;
+  mkdirs: string[];
+  copies: [string, string][];
+} {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const calls: Call[] = [];
+  const exits: number[] = [];
+  const writes = new Map<string, string>();
+  const mkdirs: string[] = [];
+  const copies: [string, string][] = [];
+  const store = new Map(Object.entries(files));
+  const fs: FileSystemPort = {
+    exists: (path) => store.has(path),
+    readFile: (path) => {
+      if (readThrows) {
+        throw new Error("disk error");
+      }
+      const value = store.get(path);
+      if (value === undefined) {
+        throw new Error(`unexpected read: ${path}`);
+      }
+      return value;
+    },
+    writeFile: (path, content) => {
+      writes.set(path, content);
+      store.set(path, content);
+    },
+    mkdir: (path) => mkdirs.push(path),
+    copyFile: (from, to) => {
+      copies.push([from, to]);
+      store.set(to, store.get(from) ?? "");
+    },
+  };
+  const environment: EnvPort = {
+    get: (name) => env[name],
+    snapshot: () => ({ ...env }),
+  };
+  const processPort: ProcessPort = {
+    argv: () => ["node", "mutation-harness"],
+    cwd: () => cwd,
+    writeStdout: (chunk) => stdout.push(chunk),
+    writeStderr: (chunk) => stderr.push(chunk),
+    setExitCode: (code) => exits.push(code),
+  };
+  const subprocessPort: SubprocessPort = {
+    run: (command, args, options) => {
+      calls.push({
+        command,
+        args,
+        ...(options === undefined ? {} : { options }),
+      });
+      return subprocess;
+    },
+  };
+  return {
+    ports: {
+      fs,
+      env: environment,
+      process: processPort,
+      subprocess: subprocessPort,
+    },
+    stdout,
+    stderr,
+    calls,
+    exits,
+    writes,
+    mkdirs,
+    copies,
+  };
+}
+
+test("runCli without arguments reports missing command and usage", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli([], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(
+    fake.stderr.join(""),
+    /^missing command\nusage: mutation-harness/u,
+  );
+});
+
+for (const arg of ["--help", "-h"]) {
+  test(`runCli ${arg} prints usage`, () => {
+    // Arrange
+    const fake = fakePorts();
+
+    // Act
+    const status = runCli([arg], fake.ports);
+
+    // Assert
+    assert.equal(status, 0);
+    assert.equal(fake.stdout.join(""), cliUsage());
+  });
+}
+
+test("runCli unknown command reports an error and usage", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["frobnicate"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(
+    fake.stderr.join(""),
+    /^unknown command: frobnicate\nusage: mutation-harness/u,
+  );
+});
+
+test("runCli subcommand help prints usage without reading config", () => {
+  // Arrange
+  const fake = fakePorts({ files: {} });
+
+  // Act
+  const status = runCli(["audit", "--help"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.stdout.join(""), cliUsage());
+});
+
+test("runCli validate-config accepts the default config path", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.stdout.join(""), '{"status":"ok"}\n');
+});
+
+test("runCli validate-config accepts --config with a relative path", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(
+    ["validate-config", "--config", "tools/mutation/custom.json"],
+    fake.ports,
+  );
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.stdout.join(""), '{"status":"ok"}\n');
+});
+
+test("runCli validate-config accepts --config=<absolute path>", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(
+    ["validate-config", "--config=/repo/tools/mutation/custom.json"],
+    fake.ports,
+  );
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.stdout.join(""), '{"status":"ok"}\n');
+});
+
+test("runCli rejects --config without a path", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["validate-config", "--config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "--config requires a path\n");
+});
+
+test("runCli rejects --config= without a path", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["validate-config", "--config="], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "--config requires a path\n");
+});
+
+test("runCli rejects an unknown argument", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["validate-config", "--wat"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "unknown argument: --wat\n");
+});
+
+test("runCli rejects a missing config file", () => {
+  // Arrange
+  const fake = fakePorts({ files: {} });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(
+    fake.stderr.join(""),
+    "Missing mutation config /repo/tools/mutation/mutation.config.json\n",
+  );
+});
+
+test("runCli reports a config read error", () => {
+  // Arrange
+  const fake = fakePorts({ readThrows: true });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(
+    fake.stderr.join(""),
+    /^Failed to read mutation config .*disk error\n$/u,
+  );
+});
+
+test("runCli rejects malformed config JSON", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo/tools/mutation/mutation.config.json": "{not json",
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(fake.stderr.join(""), /^invalid mutation config JSON: /u);
+});
+
+test("runCli rejects an invalid config schema before audit effects", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo/tools/mutation/mutation.config.json": JSON.stringify({
+        schemaVersion: 2,
+      }),
+    },
+  });
+
+  // Act
+  const status = runCli(["audit"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.calls.length, 0);
+  assert.equal(
+    fake.stderr.join(""),
+    "unsupported mutation config schemaVersion: 2 (expected 1)\n",
+  );
+});
+
+test("runCli audit wires config, concurrency env and force flag into the audit", () => {
+  // Arrange
+  const fake = fakePorts({
+    env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "8" },
+  });
+
+  // Act
+  const status = runCli(["audit", "--force"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(
+    fake.calls.map((call) => call.command),
+    ["/bin/sh", "/bin/bash"],
+  );
+  const bash = fake.calls[1];
+  assert.match(String(bash?.args[3]), /'--force'/u);
+  assert.equal(bash?.options?.env?.MUTATION_CONCURRENCY, "8");
+});
+
+test("runCli audit accepts the short force flag", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["audit", "-f"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.match(String(fake.calls[1]?.args[3]), /'--force'/u);
+});
+
+test("runCli audit returns invalid concurrency as exit two", () => {
+  // Arrange
+  const fake = fakePorts({
+    env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "0" },
+  });
+
+  // Act
+  const status = runCli(["audit"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.calls.length, 0);
+  assert.match(fake.stderr.join(""), /got: 0\n$/u);
+});
+
+test("runCli dry runs only the dry command", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["dry"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.calls.length, 1);
+  assert.deepEqual(fake.calls[0]?.args, ["-c", "stryker run '--dryRunOnly'"]);
+});
+
+test("runCli summary writes summary files through injected fs", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["summary"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/summary/module-summary.md"),
+    true,
+  );
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/summary/survivors.csv"),
+    true,
+  );
+});
+
+test("runCli baseline writes BASELINE.md through injected fs", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["baseline"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(fake.writes.has("/repo/tools/mutation/BASELINE.md"), true);
+  assert.match(
+    fake.stdout.join(""),
+    /wrote \/repo\/tools\/mutation\/BASELINE\.md\n/u,
+  );
+});
+
+test("runCli compare writes compare.md and logs totals", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(
+    ["compare", "/repo/before.json", "/repo/after.json", "out"],
+    fake.ports,
+  );
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(fake.mkdirs, ["out"]);
+  assert.equal(fake.writes.has("out/compare.md"), true);
+  assert.match(fake.stdout.join(""), /^added=0 removed=0/u);
+});
+
+test("runCli compare reports usage errors through stderr", () => {
+  // Arrange
+  const fake = fakePorts();
+
+  // Act
+  const status = runCli(["compare"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.match(fake.stderr.join(""), /^usage: compare /u);
+});
+
+test("runCli summary failure reports through stderr", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo/tools/mutation/mutation.config.json": CONFIG_JSON,
+      "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    },
+  });
+
+  // Act
+  const status = runCli(["summary"], fake.ports);
+
+  // Assert
+  assert.equal(status, 1);
+  assert.match(fake.stderr.join(""), /Missing mutation report/u);
+});
+
+test("runCli command failures propagate their status", () => {
+  // Arrange
+  const fake = fakePorts({
+    subprocess: { status: 5, stdout: "", stderr: "failed\n" },
+  });
+
+  // Act
+  const status = runCli(["audit"], fake.ports);
+
+  // Assert
+  assert.equal(status, 5);
+  assert.match(fake.stderr.join(""), /coverage command failed \(status 5\)/u);
+});

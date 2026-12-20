@@ -1,0 +1,395 @@
+// core/mutation-audit.mts — pure full-audit and dry-run orchestration over
+// injected effects. Tests pin concurrency validation, step order, fixed shell
+// paths, diagnostics and fail-fast propagation without running Stryker.
+
+import {
+  commandFailureMessage,
+  repoPath,
+  runBaseline,
+  runCoverage,
+  runSummary,
+  type MutationCommandRunner,
+  type ReportIo,
+} from "./mutation-commands.mts";
+import type { MutationConfig } from "./mutation-config.mts";
+import {
+  DEFAULT_MUTATION_CONCURRENCY,
+  parseMutationConcurrency,
+} from "./mutation-concurrency.mts";
+
+/** Fixed shell path for coverage and dry-run commands. */
+export const SHELL_PATH = "/bin/sh";
+
+/** Fixed bash path for pipefail-protected StrykerJS teeing. */
+export const BASH_PATH = "/bin/bash";
+
+/** Injected effects for the full audit and dry-run entry points. */
+export interface MutationAuditEnvironment {
+  /** Repository root the audit commands run from. */
+  root: string;
+  /** Validated consumer mutation configuration. */
+  config: MutationConfig;
+  /** Arguments after the subcommand. */
+  args: readonly string[];
+  /** Environment passed to child commands. */
+  env: NodeJS.ProcessEnv;
+  /** Command runner. */
+  runner: MutationCommandRunner;
+  /** Create a directory on the host. */
+  mkdir: (path: string) => void;
+  /** True when a path exists. */
+  exists: (path: string) => boolean;
+  /** Read a file as UTF-8. */
+  readFile: (path: string) => string;
+  /** Write a file as UTF-8. */
+  writeFile: (path: string, content: string) => void;
+  /** Copy one file. */
+  copyFile: (from: string, to: string) => void;
+  /** Standard output stream. */
+  stdout: { write: (chunk: string) => void };
+  /** Standard error stream. */
+  stderr: { write: (chunk: string) => void };
+}
+
+/** The audit subcommand usage text. */
+export function mutationAuditUsage(): string {
+  return (
+    `usage: mutation-harness audit [--force] [--config <path>]\n` +
+    `       mutation-harness dry [--config <path>]\n` +
+    `MUTATION_CONCURRENCY sets Stryker workers (default ${DEFAULT_MUTATION_CONCURRENCY}).\n`
+  );
+}
+
+/** Quote one shell argument safely. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Append configured StrykerJS arguments to a command string. */
+function appendShellArgs(command: string, args: readonly string[]): string {
+  if (args.length === 0) {
+    return command;
+  }
+  return `${command} ${args.map(shellQuote).join(" ")}`;
+}
+
+function parseAuditArgs(
+  args: readonly string[],
+):
+  | { readonly kind: "help" }
+  | { readonly kind: "error"; readonly message: string }
+  | { readonly kind: "run"; readonly force: boolean } {
+  let force = false;
+  for (const arg of args) {
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--force" || arg === "-f") {
+      force = true;
+      continue;
+    }
+    return { kind: "error", message: `unknown argument: ${arg}` };
+  }
+  return { kind: "run", force };
+}
+
+function strykerCwd(root: string, cwd: string): string {
+  return cwd === "." ? root : repoPath(root, cwd);
+}
+
+function reportIo(environment: MutationAuditEnvironment): ReportIo {
+  return {
+    root: environment.root,
+    config: environment.config,
+    readFile: environment.readFile,
+    exists: environment.exists,
+    error: (line) => environment.stderr.write(`${line}\n`),
+    mkdir: environment.mkdir,
+    writeFile: environment.writeFile,
+    log: (line) => environment.stdout.write(`${line}\n`),
+  };
+}
+
+function auditStepFailed(
+  environment: MutationAuditEnvironment,
+  label: string,
+  status: number,
+): number {
+  environment.stderr.write(
+    `mutation audit step failed: ${label} (status ${status})\n`,
+  );
+  return status;
+}
+
+function runCoverageStep(
+  environment: MutationAuditEnvironment,
+  concurrency: number,
+): number {
+  const io = {
+    ...reportIo(environment),
+    copyFile: environment.copyFile,
+    runCommand: (command: string, cwd: string) =>
+      environment.runner(SHELL_PATH, ["-c", command], {
+        cwd,
+        env: { ...environment.env, MUTATION_CONCURRENCY: String(concurrency) },
+        stream: true,
+      }),
+  };
+  const status = runCoverage(io);
+  return status === 0 ? 0 : auditStepFailed(environment, "coverage", status);
+}
+
+function runDotNetTargets(
+  environment: MutationAuditEnvironment,
+  targets: readonly NonNullable<MutationConfig["dotnet"]>[number][],
+  concurrency: number,
+): number {
+  const childEnv = {
+    ...environment.env,
+    MUTATION_CONCURRENCY: String(concurrency),
+  };
+  const restore = environment.runner("dotnet", ["tool", "restore"], {
+    cwd: environment.root,
+    env: childEnv,
+    stream: true,
+  });
+  if (restore.status !== 0) {
+    environment.stderr.write(
+      commandFailureMessage("dotnet tool restore", restore),
+    );
+    return auditStepFailed(environment, "dotnet tool restore", restore.status);
+  }
+  for (const target of targets) {
+    environment.stdout.write(`Running ${target.name} Stryker.NET audit...\n`);
+    const result = environment.runner(
+      "dotnet",
+      [
+        "stryker",
+        "--config-file",
+        repoPath(environment.root, target.configPath),
+        "--output",
+        repoPath(
+          environment.root,
+          `.mutation-testing/${target.name.toLowerCase()}`,
+        ),
+        "--concurrency",
+        String(concurrency),
+      ],
+      {
+        cwd: repoPath(environment.root, target.testProjectDir),
+        env: childEnv,
+        stream: true,
+      },
+    );
+    if (result.status !== 0) {
+      environment.stderr.write(
+        commandFailureMessage(`dotnet stryker ${target.name}`, result),
+      );
+      return auditStepFailed(
+        environment,
+        `dotnet ${target.name}`,
+        result.status,
+      );
+    }
+  }
+  return 0;
+}
+
+function shellCommandForAudit(
+  environment: MutationAuditEnvironment,
+  stryker: NonNullable<MutationConfig["stryker"]>,
+  extraArgs: readonly string[],
+): string {
+  const command = appendShellArgs(stryker.command, extraArgs);
+  const logPath = repoPath(environment.root, ".mutation-testing/run.log");
+  return `${command} 2>&1 | tee ${shellQuote(logPath)}`;
+}
+
+function runStrykerStep(
+  environment: MutationAuditEnvironment,
+  stryker: NonNullable<MutationConfig["stryker"]>,
+  concurrency: number,
+  extraArgs: readonly string[],
+): number {
+  const result = environment.runner(
+    BASH_PATH,
+    [
+      "-o",
+      "pipefail",
+      "-c",
+      shellCommandForAudit(environment, stryker, extraArgs),
+    ],
+    {
+      cwd: strykerCwd(environment.root, stryker.cwd),
+      env: {
+        ...environment.env,
+        MUTATION_CONCURRENCY: String(concurrency),
+      },
+      stream: true,
+    },
+  );
+  if (result.status !== 0) {
+    environment.stderr.write(commandFailureMessage("StrykerJS audit", result));
+    return auditStepFailed(environment, "StrykerJS", result.status);
+  }
+  return 0;
+}
+
+function runReportStep(
+  environment: MutationAuditEnvironment,
+  label: string,
+  step: (io: ReportIo) => number,
+): number {
+  const status = step(reportIo(environment));
+  return status === 0 ? 0 : auditStepFailed(environment, label, status);
+}
+
+/**
+ * Run the full mutation audit: fresh coverage, .NET targets, StrykerJS with
+ * its log teed, then summary and baseline regeneration, stopping on the first
+ * failure.
+ *
+ * @param environment The repository, validated config, arguments and effects.
+ * @returns Zero on success, two on a usage or concurrency error, or the failed step's status.
+ */
+export function runMutationAuditCli(
+  environment: MutationAuditEnvironment,
+): number {
+  const command = parseAuditArgs(environment.args);
+  if (command.kind === "help") {
+    environment.stdout.write(mutationAuditUsage());
+    return 0;
+  }
+  if (command.kind === "error") {
+    environment.stderr.write(`${command.message}\n${mutationAuditUsage()}`);
+    return 2;
+  }
+  const concurrency = parseMutationConcurrency(
+    environment.env.MUTATION_CONCURRENCY,
+  );
+  if (concurrency.kind === "error") {
+    environment.stderr.write(`${concurrency.message}\n`);
+    return 2;
+  }
+
+  environment.mkdir(repoPath(environment.root, ".mutation-testing"));
+
+  const dotnetTargets = environment.config.dotnet ?? [];
+  const stryker = environment.config.stryker;
+  const steps: readonly { label: string; run: () => number }[] = [
+    ...(environment.config.coverage === undefined
+      ? []
+      : [
+          {
+            label: "coverage",
+            run: () => runCoverageStep(environment, concurrency.concurrency),
+          },
+        ]),
+    ...(dotnetTargets.length === 0
+      ? []
+      : [
+          {
+            label: "dotnet",
+            run: () =>
+              runDotNetTargets(
+                environment,
+                dotnetTargets,
+                concurrency.concurrency,
+              ),
+          },
+        ]),
+    ...(stryker === undefined
+      ? []
+      : [
+          {
+            label: "StrykerJS",
+            run: () =>
+              runStrykerStep(
+                environment,
+                stryker,
+                concurrency.concurrency,
+                command.force ? stryker.forceArgs : [],
+              ),
+          },
+        ]),
+    {
+      label: "summary",
+      run: () => runReportStep(environment, "summary", (io) => runSummary(io)),
+    },
+    {
+      label: "baseline",
+      run: () =>
+        runReportStep(environment, "baseline", (io) => runBaseline(io)),
+    },
+  ];
+  for (const step of steps) {
+    const status = step.run();
+    if (status !== 0) {
+      return status;
+    }
+  }
+  return 0;
+}
+
+function parseDryArgs(
+  args: readonly string[],
+):
+  | { readonly kind: "help" }
+  | { readonly kind: "error"; readonly message: string }
+  | { readonly kind: "run" } {
+  for (const arg of args) {
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    return { kind: "error", message: `unknown argument: ${arg}` };
+  }
+  return { kind: "run" };
+}
+
+/**
+ * Run only the configured StrykerJS dry command.
+ *
+ * @param environment The repository, validated config, arguments and effects.
+ * @returns Zero on success, two on usage/concurrency/missing StrykerJS, or the command status.
+ */
+export function runMutationDryCli(
+  environment: MutationAuditEnvironment,
+): number {
+  const command = parseDryArgs(environment.args);
+  if (command.kind === "help") {
+    environment.stdout.write(mutationAuditUsage());
+    return 0;
+  }
+  if (command.kind === "error") {
+    environment.stderr.write(`${command.message}\n${mutationAuditUsage()}`);
+    return 2;
+  }
+  const stryker = environment.config.stryker;
+  if (stryker === undefined) {
+    environment.stderr.write("no stryker audit configured for dry run\n");
+    return 2;
+  }
+  const concurrency = parseMutationConcurrency(
+    environment.env.MUTATION_CONCURRENCY,
+  );
+  if (concurrency.kind === "error") {
+    environment.stderr.write(`${concurrency.message}\n`);
+    return 2;
+  }
+  const shellCommand = appendShellArgs(stryker.command, stryker.dryArgs);
+  const result = environment.runner("/bin/sh", ["-c", shellCommand], {
+    cwd: strykerCwd(environment.root, stryker.cwd),
+    env: {
+      ...environment.env,
+      MUTATION_CONCURRENCY: String(concurrency.concurrency),
+    },
+    stream: true,
+  });
+  if (result.status !== 0) {
+    environment.stderr.write(
+      commandFailureMessage("StrykerJS dry run", result),
+    );
+    return result.status;
+  }
+  return 0;
+}

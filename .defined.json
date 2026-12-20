@@ -46,8 +46,7 @@
         "src/adapters/env.mts": ["env"],
         "src/adapters/fs.mts": ["fs"],
         "src/adapters/process.mts": ["process"],
-        "src/adapters/subprocess.mts": ["subprocess"],
-        "src/cli/main.mts": ["process", "env"]
+        "src/adapters/subprocess.mts": ["subprocess"]
       }
     }
   }
