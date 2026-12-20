@@ -766,9 +766,21 @@ function summaryCells(summary: DotNetMutationSummary): string[] {
   ];
 }
 
-function moduleLabel(path: string): string {
+function moduleIdentity(path: string): { group: string; name: string } {
   const segments = path.split("/");
-  return segments.slice(0, 2).join("/");
+  if (segments.length <= 1) {
+    return { group: ".", name: path };
+  }
+  if (segments.length === 2) {
+    return {
+      group: segments[0] as string,
+      name: segments[1] as string,
+    };
+  }
+  return {
+    group: `${segments[0] as string}/${segments[1] as string}`,
+    name: segments.slice(2).join("/"),
+  };
 }
 
 function aggregateRows(rows: readonly ModuleRow[]): Omit<ModuleRow, "file"> {
@@ -802,14 +814,10 @@ function groupedModuleTable(
 ): string[] {
   const rowByFile = new Map(summary.rows.map((row) => [row.file, row]));
   const identities: ModuleRowIdentity[] = Object.keys(report.files)
-    .map((path) => {
-      const group = moduleLabel(path);
-      return {
-        path,
-        group,
-        name: path.slice(group.length + 1),
-      };
-    })
+    .map((path) => ({
+      path,
+      ...moduleIdentity(path),
+    }))
     .sort((left, right) => codepointOrder(left.path, right.path));
   const groups = [...new Set(identities.map((row) => row.group))].sort(
     codepointOrder,

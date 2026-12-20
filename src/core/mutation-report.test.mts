@@ -66,7 +66,7 @@ function statusMutants(...statuses: readonly string[]): {
   };
 }
 
-test("renderMutationBaseline_MixedReports_RendersCountsScoresAndGroupedModuleTable", () => {
+test("renderMutationBaseline renders counts, scores and grouped module table for mixed reports", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     dotnet: [
@@ -180,7 +180,7 @@ test("renderMutationBaseline_MixedReports_RendersCountsScoresAndGroupedModuleTab
   );
 });
 
-test("renderMutationBaseline_UnsortedReportPaths_SortsGroupsAndModulesAlphabetically", () => {
+test("renderMutationBaseline sorts groups and modules alphabetically for unsorted paths", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     dotnet: [],
@@ -216,7 +216,7 @@ test("renderMutationBaseline_UnsortedReportPaths_SortsGroupsAndModulesAlphabetic
   );
 });
 
-test("renderMutationBaseline_PrefixDivergentGroups_SortsGroupNamesLexically", () => {
+test("renderMutationBaseline sorts prefix-divergent group names lexically", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     dotnet: [],
@@ -239,7 +239,7 @@ test("renderMutationBaseline_PrefixDivergentGroups_SortsGroupNamesLexically", ()
   );
 });
 
-test("renderMutationBaseline_OnlyIgnoredMutants_OmitsOptionalScriptNotes", () => {
+test("renderMutationBaseline omits optional script notes when only ignored mutants exist", () => {
   // Arrange
   const ignored = report({
     "src/Core/Greeter.cs": statusMutants("Ignored"),
@@ -266,7 +266,7 @@ test("renderMutationBaseline_OnlyIgnoredMutants_OmitsOptionalScriptNotes", () =>
   assert.doesNotMatch(markdown, /\*\*Not covering:\*\*/u);
 });
 
-test("renderMutationBaseline_IgnoredAndRuntimeErrors_CountsOnlyErrorStatuses", () => {
+test("renderMutationBaseline counts only error statuses for ignored and runtime errors", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     dotnet: [],
@@ -300,7 +300,7 @@ test("renderMutationBaseline_IgnoredAndRuntimeErrors_CountsOnlyErrorStatuses", (
   );
 });
 
-test("parseDryRunNetMs_AnsiLog_ReadsNetMilliseconds", () => {
+test("parseDryRunNetMs reads net milliseconds from an ANSI log", () => {
   // Arrange
   const log =
     "\u001b[32m06:48:36 (14508) INFO DryRunExecutor\u001b[39m Initial test run succeeded. Ran 103 tests in 18 seconds (net 10945.133901000001 ms, overhead 7318.866098999999 ms).\n";
@@ -309,12 +309,12 @@ test("parseDryRunNetMs_AnsiLog_ReadsNetMilliseconds", () => {
   assert.equal(parseDryRunNetMs(log), 10945.133901000001);
 });
 
-test("parseDryRunNetMs_MissingLine_ReturnsNull", () => {
+test("parseDryRunNetMs returns null when the line is missing", () => {
   // Act & Assert
   assert.equal(parseDryRunNetMs("no dry run here"), null);
 });
 
-test("lineHitsFromLcov_DuplicateRecord_KeepsLargerCount", () => {
+test("lineHitsFromLcov keeps the larger count for a duplicate record", () => {
   // Arrange
   const lcov = [
     "SF:scripts/core/a.mts",
@@ -334,7 +334,7 @@ test("lineHitsFromLcov_DuplicateRecord_KeepsLargerCount", () => {
   assert.equal(hits.get("scripts/core/a.mts")?.get(11), 2);
 });
 
-test("lineHitsFromLcov_LineOutsideFile_IsIgnored", () => {
+test("lineHitsFromLcov ignores lines outside a file record", () => {
   // Act
   const hits = lineHitsFromLcov(
     "DA:1,1\nSF:scripts/core/a.mts\nDA:2,1\nend_of_record\nDA:3,1\n",
@@ -412,7 +412,7 @@ const MUTANT_RECORD_CASES: readonly {
 ];
 
 for (const row of MUTANT_RECORD_CASES) {
-  test(`mutantRecord_${row.name}_ReturnStatusLedgerAndMutator`, () => {
+  test(`mutantRecord returns status, ledger and mutator for ${row.name}`, () => {
     // Arrange
     const input = mutant(row.status, 3, {
       replacement: row.replacement ?? "false",
@@ -429,7 +429,7 @@ for (const row of MUTANT_RECORD_CASES) {
   });
 }
 
-test("summariseMutation_EmptyReport_ScoresZero", () => {
+test("summariseMutation scores zero for an empty report", () => {
   // Arrange
   const input: MutationReport = { files: {} };
 
@@ -448,7 +448,7 @@ test("summariseMutation_EmptyReport_ScoresZero", () => {
   assert.match(summary.console[0] ?? "", /strict=0\.00%/u);
 });
 
-test("summariseMutation_NoCoveredMutants_ScoresCoveredZero", () => {
+test("summariseMutation scores covered zero when no mutants are covered", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -463,7 +463,7 @@ test("summariseMutation_NoCoveredMutants_ScoresCoveredZero", () => {
   assert.equal(summary.rows[0]?.coveredScore, "0.00");
 });
 
-test("summariseMutation_EqualSurvivorCounts_SortsByFile", () => {
+test("summariseMutation sorts equal survivor counts by file", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -482,7 +482,7 @@ test("summariseMutation_EqualSurvivorCounts_SortsByFile", () => {
   );
 });
 
-test("summariseMutation_MutatorFamiliesEqualCount_SortsByName", () => {
+test("summariseMutation sorts mutator families by name when counts are equal", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -508,7 +508,7 @@ test("summariseMutation_MutatorFamiliesEqualCount_SortsByName", () => {
   );
 });
 
-test("summariseMutation_MutatorFamiliesDifferentCounts_SortsByCount", () => {
+test("summariseMutation sorts mutator families by count when counts differ", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -537,7 +537,7 @@ test("summariseMutation_MutatorFamiliesDifferentCounts_SortsByCount", () => {
   );
 });
 
-test("summariseMutation_MultipleFiles_MergesStatusAndMutatorCounts", () => {
+test("summariseMutation merges status and mutator counts across files", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -573,7 +573,7 @@ test("summariseMutation_MultipleFiles_MergesStatusAndMutatorCounts", () => {
   assert.ok(summary.console.includes('statuses: {"Killed":2,"Survived":3}'));
 });
 
-test("summariseMutation_NoTestsEntry_IgnoresEmptyTestFile", () => {
+test("summariseMutation ignores an empty test-file entry", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -592,7 +592,7 @@ test("summariseMutation_NoTestsEntry_IgnoresEmptyTestFile", () => {
   assert.deepEqual(summary.notCoveringTests, []);
 });
 
-test("summariseMutation_NotCovering_ReportsUndefinedIdAndUncoveredTests", () => {
+test("summariseMutation reports NotCovering for undefined ids and uncovered tests", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -637,7 +637,7 @@ test("summariseMutation_NotCovering_ReportsUndefinedIdAndUncoveredTests", () => 
   );
 });
 
-test("summariseMutation_TimeoutFanOut_ReportsMedianP90AndMax", () => {
+test("summariseMutation reports timeout coveredBy median, p90 and max", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -675,7 +675,7 @@ test("summariseMutation_TimeoutFanOut_ReportsMedianP90AndMax", () => {
   );
 });
 
-test("summariseMutation_DryRunNetTime_RendersMarkdownAndConsole", () => {
+test("summariseMutation renders dry-run net time in markdown and console", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -695,7 +695,7 @@ test("summariseMutation_DryRunNetTime_RendersMarkdownAndConsole", () => {
   assert.equal(summary.console[1], "dryRunNetMs=1234");
 });
 
-test("summariseMutation_StrictKills_CountsKillsSeparatelyFromTimeouts", () => {
+test("summariseMutation counts kills separately from timeouts for strict kills", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -722,7 +722,7 @@ test("summariseMutation_StrictKills_CountsKillsSeparatelyFromTimeouts", () => {
   assert.match(summary.console[0] ?? "", /strict=50\.00%/u);
 });
 
-test("summariseMutation_UncoveredSurvivor_CountsSurvivorLinesWithoutCoveredLine", () => {
+test("summariseMutation counts survivor lines without covered lines for uncovered survivors", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -750,7 +750,7 @@ test("summariseMutation_UncoveredSurvivor_CountsSurvivorLinesWithoutCoveredLine"
   assert.equal(summary.rows[0]?.coveredSurvivorLines, 1);
 });
 
-test("summariseMutation_SurvivorLedger_IncludesSurvivedAndNoCoverageOnly", () => {
+test("summariseMutation includes only Survived and NoCoverage in the survivor ledger", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -778,7 +778,7 @@ test("summariseMutation_SurvivorLedger_IncludesSurvivedAndNoCoverageOnly", () =>
   assert.doesNotMatch(summary.ledger, /Killed/u);
 });
 
-test("summariseMutation_RuntimeError_CountsAsErrorNotScored", () => {
+test("summariseMutation counts a RuntimeError as an error without scoring it", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -806,7 +806,7 @@ test("summariseMutation_RuntimeError_CountsAsErrorNotScored", () => {
   });
 });
 
-test("summariseMutation_TimeoutWithoutCoveredBy_CountsFanOutAsZero", () => {
+test("summariseMutation counts timeout fan-out as zero without coveredBy", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -835,7 +835,7 @@ test("summariseMutation_TimeoutWithoutCoveredBy_CountsFanOutAsZero", () => {
   });
 });
 
-test("summariseMutation_MarkdownAndConsole_RenderExactTablesAndSummaryLines", () => {
+test("summariseMutation renders exact markdown tables and console summary lines", () => {
   // Arrange
   const input: MutationReport = {
     files: {
@@ -1192,7 +1192,7 @@ for (const row of [
   });
 }
 
-test("renderMutationBaseline_DotnetOnly_OmitsScriptSection", () => {
+test("renderMutationBaseline omits the script section for dotnet-only reports", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     dotnet: [
@@ -1211,7 +1211,7 @@ test("renderMutationBaseline_DotnetOnly_OmitsScriptSection", () => {
   assert.doesNotMatch(markdown, /## Script audit/u);
 });
 
-test("renderMutationBaseline_ScriptsOnly_OmitsDotnetSection", () => {
+test("renderMutationBaseline omits the dotnet section for script-only reports", () => {
   // Arrange
   const reports: MutationBaselineReports = {
     scripts: report({ "src/core/a.mts": statusMutants("Killed") }),
@@ -1223,4 +1223,27 @@ test("renderMutationBaseline_ScriptsOnly_OmitsDotnetSection", () => {
   // Assert
   assert.doesNotMatch(markdown, /## \.NET audit/u);
   assert.match(markdown, /## Script audit/u);
+});
+
+test("renderMutationBaseline groups shallow paths by directory", () => {
+  // Arrange
+  const reports: MutationBaselineReports = {
+    scripts: report({
+      "src/index.ts": statusMutants("Killed"),
+      "src/core/a.mts": statusMutants("Killed"),
+      "root.mts": statusMutants("Killed"),
+    }),
+  };
+
+  // Act
+  const markdown = renderMutationBaseline(reports);
+
+  // Assert
+  assert.deepEqual(
+    markdown
+      .split("\n")
+      .filter((line) => line.startsWith("| `"))
+      .map((line) => line.match(/^\| `([^`]+)`/u)?.[1]),
+    [".", "root.mts", "src", "index.ts", "src/core", "a.mts"],
+  );
 });
