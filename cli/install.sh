@@ -20,7 +20,7 @@ set -euo pipefail
 
 # The sha256 of cli/mutation-harness as committed alongside this file. A
 # launcher edit must update this constant in the same commit.
-LAUNCHER_SHA256="706990ff68d3885d7560718f2efeae401bd701224befa1234e0485a700d29765"
+LAUNCHER_SHA256="a4bf5d8982f8910646fb314aece554006f2cf14aee7e95ccedc4924280ec6c3c"
 
 REPO_SLUG="markstanden/mutation-harness"
 REPO_URL="https://github.com/${REPO_SLUG}.git"
@@ -211,7 +211,7 @@ main() {
 		checkout="${root}"
 	fi
 
-	local rev bin_dir target requested checkout_for_fetch expected_checksum checkout_head
+	local rev bin_dir target requested checkout_for_fetch expected_checksum checkout_head resolved_checkout_rev
 	rev="$(resolve_rev "${explicit_rev}" "${checkout}")"
 	validate_rev "${rev}"
 	bin_dir="${MUTATION_HARNESS_BIN_DIR:-${HOME}/.local/bin}"
@@ -223,7 +223,11 @@ main() {
 	checkout_for_fetch=""
 	if [[ -n "${checkout}" ]]; then
 		checkout_head="$(git -C "${checkout}" rev-parse HEAD 2>/dev/null || true)"
-		if [[ -z "${requested}" || "${rev}" == "${checkout_head}" ]]; then
+		resolved_checkout_rev=""
+		if [[ -n "${requested}" && "${rev}" != "${checkout_head}" && "${rev}" =~ ^[0-9a-f]{7,40}$ ]]; then
+			resolved_checkout_rev="$(git -C "${checkout}" rev-parse --verify "${rev}^{commit}" 2>/dev/null || true)"
+		fi
+		if [[ -z "${requested}" || "${rev}" == "${checkout_head}" || "${resolved_checkout_rev}" == "${checkout_head}" ]]; then
 			checkout_for_fetch="${checkout}"
 		fi
 	fi

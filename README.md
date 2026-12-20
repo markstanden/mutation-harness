@@ -94,6 +94,10 @@ mutation-harness version | --version
 mutation-harness update [<vX.Y.Z>|latest] [--config <path>]
 ```
 
+The host launcher requires Node on the host (already present for the consumer
+`tools/mutation` workspace) to validate and rewrite the JSON config, plus git
+and podman/docker.
+
 `--config` defaults to `tools/mutation/mutation-harness.config.json`. The host
 launcher reads the image pin from the config (rejecting a missing/malformed
 config or present non-string/blank/mutable pin), checks the container engine
@@ -123,7 +127,9 @@ baseline, stopping on the first failure. `dry` runs only the StrykerJS command
 with `dryArgs`.
 
 `mutation-harness version` reports the installed launcher revision and the
-current repo's image pin, read-only. `mutation-harness update [<vX.Y.Z>|latest]`
+current repo's image pin, read-only: it prints `mutation-harness <rev>` then
+`image <pin>` (or `image none`, `image invalid`, or
+`image <repo>:latest (unpinned)`). `mutation-harness update [<vX.Y.Z>|latest]`
 resolves `latest` to the highest numeric `vMAJOR.MINOR.PATCH` release tag from
 git (ignoring non-release/prerelease tags), pulls the exact `:vX.Y.Z` image,
 resolves its digest, installs the launcher at that release tag, then rewrites

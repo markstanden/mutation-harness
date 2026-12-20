@@ -29,7 +29,6 @@ DEFAULT_CONTAINER="mutation-audit"
 DEFAULT_HOST_TMP="/var/tmp/mutation-audit"
 AUDIT_TMP="/mutation-tmp"
 DEFAULT_CONCURRENCY=4
-DIGEST_PIN_RE='^[^@[:space:]]+@sha256:[0-9a-f]{64}$'
 RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 DOTNET_SECTION_RE='"dotnet":\[[^]]'
 UPDATE_WORK=""
@@ -120,12 +119,49 @@ resolve_config_rel() {
 	echo "${path#./}"
 }
 
-extract_pin_from_file() {
-	local file="$1" compact
-	compact="$(tr -d '[:space:]' <"${file}")"
-	if [[ "${compact}" =~ \"image\":\"([^\"]*)\" ]]; then
-		printf '%s\n' "${BASH_REMATCH[1]}"
-	fi
+require_node() {
+	command -v node >/dev/null 2>&1 ||
+		die "node is required to read or write the mutation config"
+}
+
+# Parse the config JSON and validate its image value in one place. Outputs a
+# stable token: unpinned, malformed, nonstring, digest or latest, or pin:<ref>.
+json_image_state() {
+	local file="$1"
+	require_node
+	IMAGE_FILE="${file}" node - <<'NODE'
+const fs = require("node:fs");
+const file = process.env.IMAGE_FILE;
+let data;
+try {
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+} catch {
+    process.stdout.write("malformed\n");
+    process.exit(0);
+}
+if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    process.stdout.write("malformed\n");
+    process.exit(0);
+}
+if (!Object.prototype.hasOwnProperty.call(data, "image")) {
+    process.stdout.write("unpinned\n");
+    process.exit(0);
+}
+const image = data.image;
+if (typeof image !== "string" || image.trim() === "") {
+    process.stdout.write("nonstring\n");
+    process.exit(0);
+}
+if (!/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(image)) {
+    process.stdout.write("digest\n");
+    process.exit(0);
+}
+if (image.slice(0, image.indexOf("@")).endsWith(":latest")) {
+    process.stdout.write("latest\n");
+    process.exit(0);
+}
+process.stdout.write("pin:" + image + "\n");
+NODE
 }
 
 # Print the configured immutable image pin, `unpinned` when the config's
@@ -150,7 +186,7 @@ default_image_repo() {
 
 read_pin() {
 	local root="$1" config_rel="$2" mode="${3:-strict}"
-	local file="${root}/${config_rel}" compact pin
+	local file="${root}/${config_rel}" state
 	if [[ ! -f "${file}" ]]; then
 		if [[ "${mode}" == "soft" ]]; then
 			echo "missing"
@@ -158,48 +194,50 @@ read_pin() {
 		fi
 		die "Missing mutation config ${config_rel}"
 	fi
-	compact="$(tr -d '[:space:]' <"${file}")"
-	if [[ "${compact}" != \{*\} ]]; then
+	state="$(json_image_state "${file}")"
+	case "${state}" in
+	unpinned)
+		echo "unpinned"
+		;;
+	pin:*)
+		echo "${state#pin:}"
+		;;
+	malformed)
 		if [[ "${mode}" == "soft" ]]; then
 			echo "invalid:json"
 			return 1
 		fi
 		die "invalid mutation config JSON in ${config_rel}"
-	fi
-	if [[ ! "${compact}" =~ \"image\": ]]; then
-		echo "unpinned"
-		return 0
-	fi
-	if [[ ! "${compact}" =~ \"image\":\"([^\"]*)\" ]]; then
+		;;
+	nonstring)
 		if [[ "${mode}" == "soft" ]]; then
 			echo "invalid:image"
 			return 1
 		fi
 		die "${config_rel} image must be a non-empty string"
-	fi
-	pin="${BASH_REMATCH[1]}"
-	if [[ -z "${pin}" ]]; then
+		;;
+	digest)
 		if [[ "${mode}" == "soft" ]]; then
-			echo "invalid:image"
-			return 1
-		fi
-		die "${config_rel} image must be a non-empty string"
-	fi
-	if [[ ! "${pin}" =~ ${DIGEST_PIN_RE} ]]; then
-		if [[ "${mode}" == "soft" ]]; then
-			echo "invalid:${pin}"
+			echo "invalid:digest"
 			return 1
 		fi
 		die "${config_rel} image must be a digest-pinned reference ending in @sha256:<64 hex>; omit \"image\" to use latest"
-	fi
-	if [[ "${pin%%@*}" == *":latest" ]]; then
+		;;
+	latest)
 		if [[ "${mode}" == "soft" ]]; then
-			echo "invalid:${pin}"
+			echo "invalid:latest"
 			return 1
 		fi
 		die "${config_rel} image must not use the mutable latest tag; omit \"image\" to use latest"
-	fi
-	echo "${pin}"
+		;;
+	*)
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:image"
+			return 1
+		fi
+		die "${config_rel} image must be a non-empty string"
+		;;
+	esac
 }
 
 resolve_image() {
@@ -506,39 +544,28 @@ remote_latest_tag() {
 	latest_release_tag_from "${out}"
 }
 
-write_image_pin() {
-	local file="$1" pin="$2" tmp compact actual
-	tmp="$(mktemp "${file}.XXXXXX")"
-	compact="$(tr -d '[:space:]' <"${file}")"
-	if [[ "${compact}" == "{}" ]]; then
-		printf '{\n    "image": "%s"\n}\n' "${pin}" >"${tmp}"
-	elif grep -q '"image"' "${file}"; then
-		if ! sed "s|\\(\"image\"[[:space:]]*:[[:space:]]*\"\\)[^\"]*\\(\"\\)|\\1${pin}\\2|" "${file}" >"${tmp}"; then
-			rm -f "${tmp}"
-			die "could not write image pin into ${file}"
-		fi
-	else
-		if ! sed "0,/^[[:space:]]*{/s|^[[:space:]]*{|&\\n    \"image\": \"${pin}\",|" "${file}" >"${tmp}"; then
-			rm -f "${tmp}"
-			die "could not write image pin into ${file}"
-		fi
-	fi
-	actual="$(extract_pin_from_file "${tmp}")"
-	if [[ "${actual}" != "${pin}" ]]; then
-		rm -f "${tmp}"
-		die "could not write image pin into ${file}"
-	fi
-	if ! cat "${tmp}" >"${file}"; then
-		rm -f "${tmp}"
-		die "could not write image pin into ${file}"
-	fi
-	rm -f "${tmp}"
+stage_image_pin() {
+	local file="$1" pin="$2" out="$3"
+	require_node
+	IMAGE_FILE="${file}" IMAGE_PIN="${pin}" IMAGE_OUT="${out}" node - <<'NODE'
+const fs = require("node:fs");
+let data;
+try {
+    data = JSON.parse(fs.readFileSync(process.env.IMAGE_FILE, "utf8"));
+} catch {
+    process.exit(1);
+}
+if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    process.exit(1);
+}
+data.image = process.env.IMAGE_PIN;
+fs.writeFileSync(process.env.IMAGE_OUT, JSON.stringify(data, null, 4) + "\n");
+NODE
 }
 
 install_launcher_at() {
 	local rev="$1"
 	UPDATE_WORK="$(mktemp -d)"
-	trap 'rm -rf "${UPDATE_WORK}"' EXIT
 	download "${RAW_BASE}/${rev}/cli/install.sh" "${UPDATE_WORK}/install.sh"
 	bash "${UPDATE_WORK}/install.sh" --rev "${rev}"
 }
@@ -661,10 +688,33 @@ cmd_update() {
 	fi
 
 	local new_pin="${tagged}@${digest}"
+	local staged
+	staged="$(mktemp "${file}.XXXXXX")" ||
+		die "could not stage image pin for ${config_rel}"
+	STAGE_TMP="${staged}"
+	if ! stage_image_pin "${file}" "${new_pin}" "${staged}"; then
+		rm -f "${staged}"
+		STAGE_TMP=""
+		die "could not write image pin into ${file}"
+	fi
+	chmod --reference="${file}" "${staged}" 2>/dev/null || true
 	install_launcher_at "${tag}"
-	write_image_pin "${file}" "${new_pin}"
+	mv "${staged}" "${file}"
+	STAGE_TMP=""
 	echo "update: ${config_rel} -> ${new_pin} (working-tree change — commit it)"
 	echo "update: launcher and image ${tagged} up to date"
+}
+
+STAGE_TMP=""
+
+cleanup() {
+	if [[ -n "${UPDATE_WORK}" ]]; then
+		rm -rf "${UPDATE_WORK}"
+	fi
+	if [[ -n "${STAGE_TMP}" ]]; then
+		rm -f "${STAGE_TMP}"
+	fi
+	return 0
 }
 
 main() {
@@ -701,4 +751,5 @@ main() {
 	esac
 }
 
+trap cleanup EXIT
 main "$@"

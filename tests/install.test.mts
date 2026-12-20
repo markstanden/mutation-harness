@@ -94,6 +94,10 @@ case "$*" in
         fi
         exit 1
         ;;
+    *"rev-parse --verify"*)
+        echo "${SHA}"
+        exit 0
+        ;;
     *"rev-parse HEAD"*)
         echo "${SHA}"
         exit 0
@@ -217,11 +221,34 @@ test("installer bakes the release tag into the launcher", async () => {
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /installed launcher/u);
     const target = installedPath(fixture);
     const content = await readFile(target, "utf8");
     assert.ok(content.includes(`LAUNCHER_REV="${REV}"`));
-    assert.equal((await stat(target)).mode & 0o777, 0o755);
+  });
+});
+
+test("installer writes an executable launcher", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev", REV],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+        ...remote,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal((await stat(installedPath(fixture))).mode & 0o777, 0o755);
   });
 });
 
@@ -553,6 +580,63 @@ test("installer uses checkout HEAD when no revision is given", async () => {
     assert.ok(
       (await readFile(installedPath(fixture), "utf8")).includes(
         `LAUNCHER_REV="${SHA}"`,
+      ),
+    );
+  });
+});
+
+test("installer uses the checkout launcher for a short HEAD revision", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    const short = SHA.slice(0, 7);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev", short],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        `LAUNCHER_REV="${short}"`,
+      ),
+    );
+  });
+});
+
+test("installer chooses the highest numeric release tag from unordered output", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: standaloneScript(fixture),
+      args: [],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_REMOTE:
+          "aaa\trefs/tags/vnext\nbbb\trefs/tags/v1.2.0\nccc\trefs/tags/v1.10.0\nddd\trefs/tags/v2.0.0-rc1",
+        ...remote,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        'LAUNCHER_REV="v1.10.0"',
       ),
     );
   });

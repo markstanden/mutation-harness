@@ -13,10 +13,11 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 const CLI = new URL("../cli/mutation-harness", import.meta.url);
@@ -182,7 +183,12 @@ function makeWorkspace({
   const toolDir = join(root, "tools", "mutation");
   mkdirSync(toolDir, { recursive: true });
   const configHostPath = join(root, configPath);
-  writeFileSync(configHostPath, `${JSON.stringify(config, null, 4)}\n`);
+  writeFileSync(
+    configHostPath,
+    typeof config === "string"
+      ? `${config}\n`
+      : `${JSON.stringify(config, null, 4)}\n`,
+  );
   const binDir = join(root, "bin");
   mkdirSync(binDir);
   const cliPath = join(binDir, "mutation-harness");
@@ -203,7 +209,7 @@ function makeWorkspace({
   const hostTmp = join(root, "host-tmp");
   const logPath = join(root, "podman.log");
   const env: NodeJS.ProcessEnv = {
-    PATH: `${binDir}:/usr/bin:/bin`,
+    PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin`,
     HOME: join(root, "home"),
     MUTATION_AUDIT_HOST_TMP: hostTmp,
     FAKE_PODMAN_LOG: logPath,
@@ -969,6 +975,60 @@ test("host launcher update pins an unpinned config on the default node image", (
   });
 });
 
+test("host launcher update accepts split-line image formatting", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: `{\n    "schemaVersion": 1,\n    "image":\n        "${OLD_IMAGE}",\n    "coverage": ${JSON.stringify(CONFIG.coverage)}\n}`,
+  });
+  const env = {
+    FAKE_GIT_TAGS: "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  assert.deepEqual(workspace.readConfig().coverage, CONFIG.coverage);
+});
+
+test("host launcher update leaves the launcher untouched when pin staging fails", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+  const launcherBefore = readFileSync(
+    join(workspace.binDir, "mutation-harness"),
+    "utf8",
+  );
+  const configDir = join(workspace.root, "tools", "mutation");
+  chmodSync(configDir, 0o500);
+  let result: ReturnType<typeof workspace.run>;
+  try {
+    // Act
+    result = workspace.run(["update", "latest"], env);
+  } finally {
+    chmodSync(configDir, 0o755);
+  }
+
+  // Assert
+  assert.notEqual(result.status, 0);
+  assert.equal(workspace.readConfig().image, OLD_IMAGE);
+  assert.equal(
+    readFileSync(join(workspace.binDir, "mutation-harness"), "utf8"),
+    launcherBefore,
+  );
+});
+
 test("host launcher update accepts an explicit release tag", (t) => {
   // Arrange
   const workspace = workspaceFor(t, {
@@ -1089,7 +1149,7 @@ test("host launcher update latest ignores non-release and prerelease tags", (t) 
   });
   const env = {
     FAKE_GIT_TAGS:
-      "aaa\trefs/tags/vnext\nbbb\trefs/tags/v2.0.0-rc1\nccc\trefs/tags/v1.10.0\nddd\trefs/tags/v1.2.0",
+      "aaa\trefs/tags/vnext\nbbb\trefs/tags/v2.0.0-rc1\nccc\trefs/tags/v1.2.0\nddd\trefs/tags/v1.10.0\neee\trefs/tags/v0.9.9",
     FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
   };
 
@@ -1104,6 +1164,28 @@ test("host launcher update latest ignores non-release and prerelease tags", (t) 
   );
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.10.0`]);
+});
+
+test("host launcher update accepts an out-of-order numeric release tag list", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS:
+      "aaa\trefs/tags/v1.2.0\nbbb\trefs/tags/v2.0.0\nccc\trefs/tags/v1.10.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v2.0.0@sha256:${NEW_DIGEST_HEX}`,
+  );
 });
 
 test("host launcher update keeps a single-component repository reference", (t) => {
@@ -1175,6 +1257,52 @@ test("host launcher audit rejects malformed config JSON", (t) => {
   assert.equal(result.calls.length, 0);
 });
 
+test("host launcher audit rejects braced but malformed config JSON", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: "{not json}" });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid mutation config JSON/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher audit rejects JSON with a trailing comma", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: '{"schemaVersion": 1,}',
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid mutation config JSON/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher audit rejects an image reference containing whitespace", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness node@sha256:${DIGEST_HEX}`,
+    },
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /digest-pinned reference/u);
+  assert.equal(result.calls.length, 0);
+});
+
 test("host launcher audit rejects a missing config file", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
@@ -1212,6 +1340,70 @@ test("host launcher rejects an absolute config path outside the repository", (t)
   // Assert
   assert.equal(result.status, 1);
   assert.match(result.stderr, /must be inside the repository/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher without arguments prints usage and exits two", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run([]);
+
+  // Assert
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /^usage: mutation-harness /u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher rejects a missing configured engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], {
+    MUTATION_ENGINE: "nonexistent-engine",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /container engine not found/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher falls back to docker when podman is absent", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+  rmSync(join(workspace.binDir, "podman"));
+  symlinkSync(process.execPath, join(workspace.binDir, "node"));
+  symlinkSync("/usr/bin/basename", join(workspace.binDir, "basename"));
+  symlinkSync("/usr/bin/env", join(workspace.binDir, "env"));
+  symlinkSync("/bin/bash", join(workspace.binDir, "bash"));
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"], {
+    PATH: workspace.binDir,
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--userns=keep-id"), false);
+  assert.equal(runArgs.includes("--rm"), true);
+});
+
+test("host launcher update rejects an explicit tag missing from the remote", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["update", "v1.2.0"], {
+    FAKE_GIT_TAGS: "",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no release tag v1\.2\.0/u);
   assert.equal(result.calls.length, 0);
 });
 
