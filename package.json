@@ -1,0 +1,15 @@
+{
+  "name": "mutation-harness",
+  "private": true,
+  "type": "module",
+  "description": "Shared audit-only mutation-testing engine and container images",
+  "scripts": {
+    "test": "node --test 'src/**/*.test.mts'",
+    "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='src/**/*.mts' --test-coverage-exclude='**/*.test.mts' --test-reporter=lcov --test-reporter-destination=coverage/lcov.info 'src/**/*.test.mts'",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "5.9.3"
+  }
+}

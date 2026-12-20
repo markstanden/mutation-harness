@@ -1,0 +1,54 @@
+{
+  "version": "783e8d0ba48e",
+  "coverage": {
+    "node": {
+      "command": "npm run test:coverage",
+      "minimums": {
+        "line": 100,
+        "branch": 100,
+        "function": 100
+      },
+      "fileMinimums": {
+        "line": 100,
+        "branch": 100,
+        "function": 100
+      },
+      "source": ["src/**/*.mts"],
+      "exclude": ["**/*.test.mts"],
+      "satisfies": {
+        "package": "",
+        "check": "test"
+      }
+    }
+  },
+  "node": {
+    "packages": [
+      {
+        "dir": "",
+        "checks": [
+          {
+            "name": "test",
+            "command": "npm test"
+          },
+          {
+            "name": "typecheck",
+            "command": "npm run typecheck"
+          }
+        ]
+      }
+    ]
+  },
+  "purity": {
+    "pureModules": ["src/core/**"],
+    "effects": {
+      "scope": ["src/**"],
+      "allow": {
+        "src/adapters/env.mts": ["env"],
+        "src/adapters/fs.mts": ["fs"],
+        "src/adapters/process.mts": ["process"],
+        "src/adapters/subprocess.mts": ["subprocess"],
+        "src/cli/main.mts": ["process", "env"]
+      }
+    }
+  }
+}
