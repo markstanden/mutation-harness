@@ -62,7 +62,8 @@ export function mutationAuditUsage(): string {
 
 /** Quote one shell argument safely. */
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
+  const escapedSingleQuote = String.raw`'\''`;
+  return `'${value.replaceAll("'", escapedSingleQuote)}'`;
 }
 
 /** Append configured StrykerJS arguments to a command string. */
