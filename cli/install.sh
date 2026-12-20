@@ -20,7 +20,7 @@ set -euo pipefail
 
 # The sha256 of cli/mutation-harness as committed alongside this file. A
 # launcher edit must update this constant in the same commit.
-LAUNCHER_SHA256="279c106ca95d5f56e7bb03491dd212575e7f3c2311238b5a5ef190609aa26a5d"
+LAUNCHER_SHA256="706990ff68d3885d7560718f2efeae401bd701224befa1234e0485a700d29765"
 
 REPO_SLUG="markstanden/mutation-harness"
 REPO_URL="https://github.com/${REPO_SLUG}.git"
@@ -50,15 +50,35 @@ validate_rev() {
 	die "invalid revision '${rev}' — expected a 7–40 character hex SHA or vMAJOR.MINOR.PATCH release tag"
 }
 
+latest_release_tag_from() {
+	local out="$1" line tag best="" best_major=0 best_minor=0 best_patch=0
+	local major minor patch
+	while IFS= read -r line; do
+		[[ -n "${line}" ]] || continue
+		tag="${line##*refs/tags/}"
+		if [[ "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+			major="${BASH_REMATCH[1]}"
+			minor="${BASH_REMATCH[2]}"
+			patch="${BASH_REMATCH[3]}"
+			if [[ -z "${best}" ]] ||
+				((major > best_major || (\
+				major == best_major && (\
+				minor > best_minor || (\
+				minor == best_minor && patch > best_patch))))); then
+				best="${tag}"
+				best_major="${major}"
+				best_minor="${minor}"
+				best_patch="${patch}"
+			fi
+		fi
+	done <<<"${out}"
+	echo "${best}"
+}
+
 remote_latest_tag() {
 	local out
-	out="$(git ls-remote --tags --refs --sort=-v:refname \
-		"${REPO_URL}" 'refs/tags/v*' 2>/dev/null || true)"
-	if [[ -z "${out}" ]]; then
-		return 0
-	fi
-	out="${out%%$'\n'*}"
-	echo "${out##*refs/tags/}"
+	out="$(git ls-remote --tags --refs "${REPO_URL}" 'refs/tags/v*' 2>/dev/null || true)"
+	latest_release_tag_from "${out}"
 }
 
 resolve_rev() {
@@ -105,11 +125,11 @@ fetch_launcher() {
 }
 
 verify_checksum() {
-	local file="$1" actual
+	local file="$1" expected="${2:-${LAUNCHER_SHA256}}" actual
 	actual="$(sha256sum "${file}")"
 	actual="${actual%% *}"
-	if [[ "${actual}" != "${LAUNCHER_SHA256}" ]]; then
-		die "checksum mismatch for ${file}: expected ${LAUNCHER_SHA256}, got ${actual}"
+	if [[ "${actual}" != "${expected}" ]]; then
+		die "checksum mismatch for ${file}: expected ${expected}, got ${actual}"
 	fi
 	return 0
 }
@@ -132,9 +152,18 @@ install_launcher() {
 		return 0
 	fi
 	tmp="$(mktemp "${dir}/.mutation-harness.XXXXXX")"
-	cp "${rendered}" "${tmp}"
-	chmod 755 "${tmp}"
-	mv "${tmp}" "${target}"
+	if ! cp "${rendered}" "${tmp}"; then
+		rm -f "${tmp}"
+		die "failed to stage launcher at ${tmp}"
+	fi
+	if ! chmod 755 "${tmp}"; then
+		rm -f "${tmp}"
+		die "failed to make launcher executable at ${tmp}"
+	fi
+	if ! mv "${tmp}" "${target}"; then
+		rm -f "${tmp}"
+		die "failed to install launcher at ${target}"
+	fi
 	echo "installed launcher: ${target} (rev ${rev})"
 	return 0
 }
@@ -159,6 +188,7 @@ main() {
 			;;
 		--rev=*)
 			explicit_rev="${1#--rev=}"
+			[[ -n "${explicit_rev}" ]] || die "--rev requires a value"
 			shift
 			;;
 		-h | --help)
@@ -181,7 +211,7 @@ main() {
 		checkout="${root}"
 	fi
 
-	local rev bin_dir target
+	local rev bin_dir target requested checkout_for_fetch expected_checksum checkout_head
 	rev="$(resolve_rev "${explicit_rev}" "${checkout}")"
 	validate_rev "${rev}"
 	bin_dir="${MUTATION_HARNESS_BIN_DIR:-${HOME}/.local/bin}"
@@ -189,8 +219,26 @@ main() {
 	WORK_DIR="$(mktemp -d)"
 	trap 'rm -rf "${WORK_DIR}"' EXIT
 
-	fetch_launcher "${rev}" "${checkout}" "${WORK_DIR}/mutation-harness"
-	verify_checksum "${WORK_DIR}/mutation-harness"
+	requested="${explicit_rev:-${MUTATION_HARNESS_REV:-}}"
+	checkout_for_fetch=""
+	if [[ -n "${checkout}" ]]; then
+		checkout_head="$(git -C "${checkout}" rev-parse HEAD 2>/dev/null || true)"
+		if [[ -z "${requested}" || "${rev}" == "${checkout_head}" ]]; then
+			checkout_for_fetch="${checkout}"
+		fi
+	fi
+	if [[ -n "${checkout_for_fetch}" ]]; then
+		expected_checksum="${LAUNCHER_SHA256}"
+	else
+		download "${RAW_BASE}/${rev}/cli/install.sh" "${WORK_DIR}/remote-install.sh"
+		expected_checksum="$(sed -n 's/^LAUNCHER_SHA256="\([0-9a-f]\{64\}\)"$/\1/p' "${WORK_DIR}/remote-install.sh")"
+		if [[ -z "${expected_checksum}" ]]; then
+			die "could not read LAUNCHER_SHA256 for revision ${rev}"
+		fi
+	fi
+
+	fetch_launcher "${rev}" "${checkout_for_fetch}" "${WORK_DIR}/mutation-harness"
+	verify_checksum "${WORK_DIR}/mutation-harness" "${expected_checksum}"
 	render_launcher "${WORK_DIR}/mutation-harness" "${rev}" "${WORK_DIR}/mutation-harness.installed"
 	install_launcher "${WORK_DIR}/mutation-harness.installed" "${target}" "${rev}"
 	warn_path "${bin_dir}"

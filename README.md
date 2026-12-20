@@ -72,9 +72,12 @@ bash install.sh
 ```
 
 `cli/install.sh` resolves the revision (explicit `--rev`, `MUTATION_HARNESS_REV`,
-the checkout HEAD, or the latest `vMAJOR.MINOR.PATCH` release tag), verifies
-`cli/mutation-harness` against its embedded sha256, bakes the revision into the
-launcher and installs atomically to `~/.local/bin/mutation-harness`.
+the checkout HEAD when no revision is given, or the latest
+`vMAJOR.MINOR.PATCH` release tag). It uses the local launcher copy only when
+the resolved revision is the checkout HEAD; otherwise it downloads the
+installer and launcher at that revision and verifies the launcher against the
+`LAUNCHER_SHA256` declared by that revision's installer. It bakes the revision
+into the launcher and installs atomically to `~/.local/bin/mutation-harness`.
 `MUTATION_HARNESS_BIN_DIR` overrides the install directory. The installer and
 launcher are a checksum-matched pair, tested together.
 
@@ -92,21 +95,23 @@ mutation-harness update [<vX.Y.Z>|latest] [--config <path>]
 ```
 
 `--config` defaults to `tools/mutation/mutation-harness.config.json`. The host
-launcher reads the image pin from the config, checks the container engine
+launcher reads the image pin from the config (rejecting a missing/malformed
+config or present non-string/blank/mutable pin), checks the container engine
 (podman preferred, docker fallback), validates `MUTATION_CONCURRENCY`, derives
 caps (`N` CPUs, `${N}g` memory and swap, `N * 128` PIDs), mounts the repo at
 `/work:rw` and host `/var/tmp/mutation-audit` at `/mutation-tmp`, sets
 `HOME=/tmp` and `TMPDIR=/mutation-tmp`, and runs as the invoking uid/gid with
-`--userns=keep-id`. `audit` and `dry` default to a detached named container
-(`mutation-audit`, `-d`); `--foreground`/`-f` attaches with `--rm`. A running
-named container is refused and a stale stopped one removed first. `summary`,
-`baseline`, `validate-config` and `compare` run in an unattached `--rm`
-container.
+`--userns=keep-id` on podman. `audit` and `dry` default to a detached named
+container (`mutation-audit`, `-d`); `--foreground`/`-f` attaches with `--rm`.
+A running named container is refused and a stale stopped one removed first.
+`summary`, `baseline`, `validate-config` and `compare` run in an unattached
+`--rm` container. Config paths must stay inside the repository.
 
 The engine itself still runs directly inside the image with the same commands;
 `--config` defaults to the same path and `validate-config` prints
-`{"status":"ok"}`. Exit codes: `2` for usage, config or `MUTATION_CONCURRENCY`
-errors; otherwise the failing command's status.
+`{"status":"ok"}`. The engine returns `2` for usage, config or
+`MUTATION_CONCURRENCY` errors; the host launcher returns `2` for its usage and
+concurrency errors and `1` for launcher/config/update failures.
 
 `MUTATION_CONCURRENCY` is validated before any container command; unset or
 empty uses `4`. A container audit runs coverage (if configured), each .NET
@@ -119,12 +124,13 @@ with `dryArgs`.
 
 `mutation-harness version` reports the installed launcher revision and the
 current repo's image pin, read-only. `mutation-harness update [<vX.Y.Z>|latest]`
-resolves `latest` to the newest `vMAJOR.MINOR.PATCH` release tag from git, pulls
-the exact `:vX.Y.Z` image, resolves its digest, rewrites `image` to
-`tag@sha256:<64hex>` in the config, and installs the launcher at that release
-tag. The config change is left in the working tree to commit; update never
-commits or pushes. `MUTATION_OFFLINE` makes update refuse before touching the
-network.
+resolves `latest` to the highest numeric `vMAJOR.MINOR.PATCH` release tag from
+git (ignoring non-release/prerelease tags), pulls the exact `:vX.Y.Z` image,
+resolves its digest, installs the launcher at that release tag, then rewrites
+`image` to `tag@sha256:<64hex>` in the config. The config change is left in the
+working tree to commit; update never commits or pushes. A failed launcher
+install leaves the config untouched. `MUTATION_OFFLINE` makes update refuse
+before touching the network.
 
 **PATH lookups:** the engine invokes `/bin/sh` for coverage and dry-run shell
 commands and `/bin/bash -o pipefail` for the teed StrykerJS run at fixed paths.

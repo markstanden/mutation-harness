@@ -21,7 +21,7 @@ import { test } from "node:test";
 const CLI_DIR = import.meta.dirname;
 const LAUNCHER = resolve(CLI_DIR, "..", "cli", "mutation-harness");
 const INSTALL_SH = resolve(CLI_DIR, "..", "cli", "install.sh");
-const BASH = "/usr/bin/bash";
+const BASH = "/bin/bash";
 
 const REV = "v1.2.3";
 const REV_LATEST = "v2.0.0";
@@ -109,21 +109,38 @@ async function fakeCurl(bin: string): Promise<void> {
     join(bin, "curl"),
     `#!/usr/bin/env bash
 dest=""
+url=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o)
             dest="$2"
             shift 2
             ;;
+        -*)
+            shift
+            ;;
         *)
+            url="$1"
             shift
             ;;
     esac
 done
-if [[ -z "\${dest}" || -z "\${FAKE_REMOTE_LAUNCHER:-}" ]]; then
+if [[ -z "\${dest}" || -z "\${url}" ]]; then
     exit 1
 fi
-cp "\${FAKE_REMOTE_LAUNCHER}" "\${dest}"
+case "\${url}" in
+    */cli/install.sh)
+        if [[ -z "\${FAKE_REMOTE_INSTALLER:-}" ]]; then exit 1; fi
+        cp "\${FAKE_REMOTE_INSTALLER}" "\${dest}"
+        ;;
+    */cli/mutation-harness)
+        if [[ -z "\${FAKE_REMOTE_LAUNCHER:-}" ]]; then exit 1; fi
+        cp "\${FAKE_REMOTE_LAUNCHER}" "\${dest}"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
 `,
   );
 }
@@ -144,7 +161,7 @@ async function runInstall({
     encoding: "utf8",
     env: {
       HOME: fixture.home,
-      PATH: `${fixture.bin}:${process.env.PATH ?? ""}`,
+      PATH: `${fixture.bin}:/usr/bin:/bin`,
       ...env,
     },
   });
@@ -162,10 +179,29 @@ const standaloneScript = (fixture: Fixture): string =>
 const installedPath = (fixture: Fixture): string =>
   join(fixture.bin, "mutation-harness");
 
-test("installs the launcher and bakes the release tag", async () => {
+async function serveRelease(
+  fixture: Fixture,
+  {
+    launcher,
+    installer,
+  }: { launcher?: string | Buffer; installer?: string | Buffer } = {},
+): Promise<Record<string, string>> {
+  const servedLauncher = join(fixture.remote, "mutation-harness");
+  const servedInstaller = join(fixture.remote, "install.sh");
+  await writeFile(servedLauncher, launcher ?? (await readFile(LAUNCHER)));
+  await writeFile(servedInstaller, installer ?? (await readFile(INSTALL_SH)));
+  return {
+    FAKE_REMOTE_LAUNCHER: servedLauncher,
+    FAKE_REMOTE_INSTALLER: servedInstaller,
+  };
+}
+
+test("installer bakes the release tag into the launcher", async () => {
   await withFixture(async (fixture) => {
     // Arrange
     await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
 
     // Act
     const result = await runInstall({
@@ -175,6 +211,7 @@ test("installs the launcher and bakes the release tag", async () => {
       env: {
         MUTATION_HARNESS_BIN_DIR: fixture.bin,
         FAKE_GIT_TOPLEVEL: fixture.checkout,
+        ...remote,
       },
     });
 
@@ -194,6 +231,8 @@ test("the installed launcher reports the baked release tag", async () => {
   await withFixture(async (fixture) => {
     // Arrange
     await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
     await runInstall({
       fixture,
       script: checkoutScript(fixture),
@@ -201,6 +240,7 @@ test("the installed launcher reports the baked release tag", async () => {
       env: {
         MUTATION_HARNESS_BIN_DIR: fixture.bin,
         FAKE_GIT_TOPLEVEL: fixture.checkout,
+        ...remote,
       },
     });
 
@@ -253,22 +293,20 @@ test("re-running with the same revision is a no-op", async () => {
   await withFixture(async (fixture) => {
     // Arrange
     await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
     const env = {
       MUTATION_HARNESS_BIN_DIR: fixture.bin,
       FAKE_GIT_TOPLEVEL: fixture.checkout,
+      ...remote,
     };
     const args = ["--rev", REV];
-
-    // Act
-    const first = await runInstall({
+    await runInstall({
       fixture,
       script: checkoutScript(fixture),
       args,
       env,
     });
-
-    // Assert
-    assert.equal(first.status, 0, first.stderr);
     const before = await readFile(installedPath(fixture), "utf8");
 
     // Act
@@ -290,11 +328,10 @@ test("refuses a launcher that does not match the installer checksum", async () =
   await withFixture(async (fixture) => {
     // Arrange
     await fakeGit(fixture.bin);
-    const tampered = join(fixture.checkout, "cli", "mutation-harness");
-    await writeFile(
-      tampered,
-      `${await readFile(LAUNCHER, "utf8")}\n# tampered\n`,
-    );
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture, {
+      launcher: `${await readFile(LAUNCHER, "utf8")}\n# tampered\n`,
+    });
 
     // Act
     const result = await runInstall({
@@ -304,6 +341,7 @@ test("refuses a launcher that does not match the installer checksum", async () =
       env: {
         MUTATION_HARNESS_BIN_DIR: fixture.bin,
         FAKE_GIT_TOPLEVEL: fixture.checkout,
+        ...remote,
       },
     });
 
@@ -331,6 +369,7 @@ test("downloads the launcher at the latest release tag", async () => {
         MUTATION_HARNESS_BIN_DIR: fixture.bin,
         FAKE_GIT_REMOTE: `1111111111111111111111111111111111111111\trefs/tags/${REV_LATEST}`,
         FAKE_REMOTE_LAUNCHER: served,
+        FAKE_REMOTE_INSTALLER: join(fixture.checkout, "cli", "install.sh"),
       },
     });
 
@@ -421,6 +460,181 @@ test("installer fails when no release tag resolves", async () => {
     // Assert
     assert.equal(result.status, 1);
     assert.match(result.stderr, /cannot resolve a release tag/u);
+  });
+});
+
+test("installer rejects an empty --rev= value", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev="],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--rev requires a value/u);
+  });
+});
+
+test("installer honours MUTATION_HARNESS_REV", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const remote = await serveRelease(fixture);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: [],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+        MUTATION_HARNESS_REV: REV,
+        ...remote,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        `LAUNCHER_REV="${REV}"`,
+      ),
+    );
+  });
+});
+
+test("installer rejects an unknown argument with exit two", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--wat"],
+    });
+
+    // Assert
+    assert.equal(result.status, 2);
+  });
+});
+
+test("installer uses checkout HEAD when no revision is given", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: [],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        `LAUNCHER_REV="${SHA}"`,
+      ),
+    );
+  });
+});
+
+test("installer downloads an explicit revision instead of the checkout copy", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const tampered = join(fixture.checkout, "cli", "mutation-harness");
+    await writeFile(
+      tampered,
+      `${await readFile(LAUNCHER, "utf8")}\n# tampered checkout\n`,
+    );
+    const servedLauncher = join(fixture.remote, "mutation-harness");
+    const servedInstaller = join(fixture.remote, "install.sh");
+    await writeFile(servedLauncher, await readFile(LAUNCHER));
+    await writeFile(servedInstaller, await readFile(INSTALL_SH));
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: checkoutScript(fixture),
+      args: ["--rev", REV_LATEST],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_TOPLEVEL: fixture.checkout,
+        FAKE_REMOTE_LAUNCHER: servedLauncher,
+        FAKE_REMOTE_INSTALLER: servedInstaller,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        `LAUNCHER_REV="${REV_LATEST}"`,
+      ),
+    );
+  });
+});
+
+test("installer verifies a standalone latest tag against that tag's installer", async () => {
+  await withFixture(async (fixture) => {
+    // Arrange
+    await fakeGit(fixture.bin);
+    await fakeCurl(fixture.bin);
+    const newerInstaller = join(fixture.standalone, "install.sh");
+    const staleChecksum = await readFile(INSTALL_SH, "utf8");
+    await writeFile(
+      newerInstaller,
+      staleChecksum.replace(
+        /^LAUNCHER_SHA256="[0-9a-f]{64}"$/mu,
+        `LAUNCHER_SHA256="${"f".repeat(64)}"`,
+      ),
+    );
+    const servedLauncher = join(fixture.remote, "mutation-harness");
+    const servedInstaller = join(fixture.remote, "install.sh");
+    await writeFile(servedLauncher, await readFile(LAUNCHER));
+    await writeFile(servedInstaller, await readFile(INSTALL_SH));
+
+    // Act
+    const result = await runInstall({
+      fixture,
+      script: newerInstaller,
+      args: [],
+      env: {
+        MUTATION_HARNESS_BIN_DIR: fixture.bin,
+        FAKE_GIT_REMOTE: `1111111111111111111111111111111111111111\trefs/tags/${REV_LATEST}`,
+        FAKE_REMOTE_LAUNCHER: servedLauncher,
+        FAKE_REMOTE_INSTALLER: servedInstaller,
+      },
+    });
+
+    // Assert
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      (await readFile(installedPath(fixture), "utf8")).includes(
+        `LAUNCHER_REV="${REV_LATEST}"`,
+      ),
+    );
   });
 });
 

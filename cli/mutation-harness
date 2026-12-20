@@ -9,6 +9,7 @@
 #
 # Environment:
 #   MUTATION_CONCURRENCY         Stryker workers and container cap size (default 4)
+#   MUTATION_ENGINE              container engine override (podman preferred)
 #   MUTATION_CONTAINER           detached/foreground container name (default mutation-audit)
 #   MUTATION_AUDIT_HOST_TMP      host temp directory mounted at /mutation-tmp
 #   MUTATION_HARNESS_BIN_DIR     install directory used by cli/install.sh
@@ -51,7 +52,7 @@ usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
 
 An omitted image pin in the config uses the latest published image and says so.
 MUTATION_CONCURRENCY sets Stryker workers and container caps (default 4).
-MUTATION_CONTAINER and MUTATION_AUDIT_HOST_TMP override container and temp defaults.
+MUTATION_ENGINE, MUTATION_CONTAINER and MUTATION_AUDIT_HOST_TMP override engine, container and temp defaults.
 EOF
 }
 
@@ -104,6 +105,11 @@ pick_engine() {
 
 resolve_config_rel() {
 	local root="$1" path="$2"
+	case "${path}" in
+	.. | ../* | */.. | */../*)
+		die "config path must stay inside the repository: ${path}"
+		;;
+	esac
 	if [[ "${path}" == /* ]]; then
 		if [[ "${path}" == "${root}/"* ]]; then
 			echo "${path#"${root}/"}"
@@ -114,15 +120,18 @@ resolve_config_rel() {
 	echo "${path#./}"
 }
 
-# Print the configured immutable image pin, `unpinned` when the config or its
-# `image` key is absent, or `invalid:<value>` in soft mode. A written pin must
-# be digest-pinned; omitting `image` is the supported way to ride latest.
 extract_pin_from_file() {
-	local file="$1"
-	tr -d '[:space:]' <"${file}" |
-		sed -n 's/.*"image":"\([^"]*\)".*/\1/p'
+	local file="$1" compact
+	compact="$(tr -d '[:space:]' <"${file}")"
+	if [[ "${compact}" =~ \"image\":\"([^\"]*)\" ]]; then
+		printf '%s\n' "${BASH_REMATCH[1]}"
+	fi
 }
 
+# Print the configured immutable image pin, `unpinned` when the config's
+# `image` key is absent, or `invalid:<value>` in soft mode. A written pin must
+# be a non-empty digest-pinned string; omitting `image` is the supported way
+# to ride latest.
 config_declares_dotnet() {
 	local file="$1" compact
 	[[ -f "${file}" ]] || return 1
@@ -141,15 +150,40 @@ default_image_repo() {
 
 read_pin() {
 	local root="$1" config_rel="$2" mode="${3:-strict}"
-	local file="${root}/${config_rel}" pin
+	local file="${root}/${config_rel}" compact pin
 	if [[ ! -f "${file}" ]]; then
+		if [[ "${mode}" == "soft" ]]; then
+			echo "missing"
+			return 0
+		fi
+		die "Missing mutation config ${config_rel}"
+	fi
+	compact="$(tr -d '[:space:]' <"${file}")"
+	if [[ "${compact}" != \{*\} ]]; then
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:json"
+			return 1
+		fi
+		die "invalid mutation config JSON in ${config_rel}"
+	fi
+	if [[ ! "${compact}" =~ \"image\": ]]; then
 		echo "unpinned"
 		return 0
 	fi
-	pin="$(extract_pin_from_file "${file}")"
+	if [[ ! "${compact}" =~ \"image\":\"([^\"]*)\" ]]; then
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:image"
+			return 1
+		fi
+		die "${config_rel} image must be a non-empty string"
+	fi
+	pin="${BASH_REMATCH[1]}"
 	if [[ -z "${pin}" ]]; then
-		echo "unpinned"
-		return 0
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:image"
+			return 1
+		fi
+		die "${config_rel} image must be a non-empty string"
 	fi
 	if [[ ! "${pin}" =~ ${DIGEST_PIN_RE} ]]; then
 		if [[ "${mode}" == "soft" ]]; then
@@ -285,7 +319,7 @@ cmd_audit_like() {
 		--name "${container}"
 		--init
 	)
-	if [[ "${engine}" == "podman" ]]; then
+	if [[ "${engine##*/}" == "podman" ]]; then
 		args+=(--userns=keep-id)
 	fi
 	args+=(
@@ -331,7 +365,7 @@ run_ephemeral() {
 		run
 		--rm
 	)
-	if [[ "${engine}" == "podman" ]]; then
+	if [[ "${engine##*/}" == "podman" ]]; then
 		args+=(--userns=keep-id)
 	fi
 	args+=(
@@ -441,21 +475,44 @@ validate_release_tag() {
 	fi
 }
 
+latest_release_tag_from() {
+	local out="$1" line tag best="" best_major=0 best_minor=0 best_patch=0
+	local major minor patch
+	while IFS= read -r line; do
+		[[ -n "${line}" ]] || continue
+		tag="${line##*refs/tags/}"
+		if [[ "${tag}" =~ ${RELEASE_TAG_RE} ]]; then
+			major="${BASH_REMATCH[1]}"
+			minor="${BASH_REMATCH[2]}"
+			patch="${BASH_REMATCH[3]}"
+			if [[ -z "${best}" ]] ||
+				((major > best_major || (\
+				major == best_major && (\
+				minor > best_minor || (\
+				minor == best_minor && patch > best_patch))))); then
+				best="${tag}"
+				best_major="${major}"
+				best_minor="${minor}"
+				best_patch="${patch}"
+			fi
+		fi
+	done <<<"${out}"
+	echo "${best}"
+}
+
 remote_latest_tag() {
 	local out
-	out="$(git ls-remote --tags --refs --sort=-v:refname \
-		"${SOURCE_URL}" 'refs/tags/v*' 2>/dev/null || true)"
-	if [[ -z "${out}" ]]; then
-		return 0
-	fi
-	out="${out%%$'\n'*}"
-	echo "${out##*refs/tags/}"
+	out="$(git ls-remote --tags --refs "${SOURCE_URL}" 'refs/tags/v*' 2>/dev/null || true)"
+	latest_release_tag_from "${out}"
 }
 
 write_image_pin() {
-	local file="$1" pin="$2" tmp actual
+	local file="$1" pin="$2" tmp compact actual
 	tmp="$(mktemp "${file}.XXXXXX")"
-	if grep -q '"image"' "${file}"; then
+	compact="$(tr -d '[:space:]' <"${file}")"
+	if [[ "${compact}" == "{}" ]]; then
+		printf '{\n    "image": "%s"\n}\n' "${pin}" >"${tmp}"
+	elif grep -q '"image"' "${file}"; then
 		if ! sed "s|\\(\"image\"[[:space:]]*:[[:space:]]*\"\\)[^\"]*\\(\"\\)|\\1${pin}\\2|" "${file}" >"${tmp}"; then
 			rm -f "${tmp}"
 			die "could not write image pin into ${file}"
@@ -471,7 +528,10 @@ write_image_pin() {
 		rm -f "${tmp}"
 		die "could not write image pin into ${file}"
 	fi
-	cat "${tmp}" >"${file}"
+	if ! cat "${tmp}" >"${file}"; then
+		rm -f "${tmp}"
+		die "could not write image pin into ${file}"
+	fi
 	rm -f "${tmp}"
 }
 
@@ -490,6 +550,10 @@ repo_from_pin() {
 		return 0
 	fi
 	prefix="${old_pin%%@*}"
+	if [[ "${prefix}" != */* ]]; then
+		echo "${prefix%%:*}"
+		return 0
+	fi
 	dir="${prefix%/*}"
 	last="${prefix##*/}"
 	echo "${dir}/${last%%:*}"
@@ -597,8 +661,8 @@ cmd_update() {
 	fi
 
 	local new_pin="${tagged}@${digest}"
-	write_image_pin "${file}" "${new_pin}"
 	install_launcher_at "${tag}"
+	write_image_pin "${file}" "${new_pin}"
 	echo "update: ${config_rel} -> ${new_pin} (working-tree change — commit it)"
 	echo "update: launcher and image ${tagged} up to date"
 }

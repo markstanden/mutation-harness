@@ -191,6 +191,56 @@ const INVALID_CONFIG_CASES = [
     fragment: "image must not use the mutable latest tag",
   },
   {
+    scenario: "a null image pin",
+    input: { schemaVersion: 1, image: null },
+    fragment: "image must be a non-empty string",
+  },
+  {
+    scenario: "a 63-hex digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(63)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "a 65-hex digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(65)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an uppercase digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"A".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an empty image reference",
+    input: {
+      schemaVersion: 1,
+      image: `@sha256:${"a".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an image reference containing whitespace",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness node@sha256:${"a".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
     scenario: "non-object coverage",
     input: { schemaVersion: 1, coverage: "npm test" },
     fragment: "coverage must be an object",

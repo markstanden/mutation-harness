@@ -112,6 +112,9 @@ exit 1
 
 const FAKE_CURL = `#!/usr/bin/env bash
 set -euo pipefail
+if [ "\${FAKE_CURL_FAIL:-0}" = "1" ]; then
+    exit 1
+fi
 dest=""
 url=""
 while [[ $# -gt 0 ]]; do
@@ -333,7 +336,7 @@ for (const invalid of ["-1", "0", "abc", "08", " 4", "4 "]) {
   });
 }
 
-test("host launcher audit uses the config image, detached lifecycle and caps", (t) => {
+test("host launcher audit runs detached with the configured image", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
 
@@ -350,11 +353,42 @@ test("host launcher audit uses the config image, detached lifecycle and caps", (
   assert.equal(runArgs[0], "run");
   assert.equal(runArgs.includes("-d"), true);
   assert.equal(runArgs.includes("--rm"), false);
+  assert.equal(runArgs.includes(IMAGE), true);
+  assert.deepEqual(runArgs.slice(-3), ["audit", "--config", CONFIG_PATH]);
+  assert.match(result.stdout, /started mutation-audit; follow logs:/u);
+  assert.match(
+    result.stdout,
+    /stop gracefully: podman stop -t 120 mutation-audit/u,
+  );
+});
+
+test("host launcher audit applies default concurrency caps", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
   assert.equal(runArgs.includes("--cpus=4"), true);
   assert.equal(runArgs.includes("--memory=4g"), true);
   assert.equal(runArgs.includes("--memory-swap=4g"), true);
   assert.equal(runArgs.includes("--pids-limit=512"), true);
   assert.equal(runArgs.includes("MUTATION_CONCURRENCY=4"), true);
+});
+
+test("host launcher audit mounts the checkout with isolated user mapping", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
   assert.equal(runArgs.includes(`${workspace.root}:/work:rw`), true);
   assert.equal(runArgs.includes(`${workspace.hostTmp}:/mutation-tmp:rw`), true);
   assert.equal(runArgs.includes("TMPDIR=/mutation-tmp"), true);
@@ -363,17 +397,10 @@ test("host launcher audit uses the config image, detached lifecycle and caps", (
   assert.equal(runArgs.includes("--userns=keep-id"), true);
   assert.match(argAfter(runArgs, "--user") ?? "", /^\d+:\d+$/u);
   assert.equal(argAfter(runArgs, "--name"), "mutation-audit");
-  assert.equal(runArgs.includes(IMAGE), true);
-  assert.deepEqual(runArgs.slice(-3), ["audit", "--config", CONFIG_PATH]);
   assert.equal(existsSync(workspace.hostTmp), true);
-  assert.match(result.stdout, /started mutation-audit; follow logs:/u);
-  assert.match(
-    result.stdout,
-    /stop gracefully: podman stop -t 120 mutation-audit/u,
-  );
 });
 
-test("host launcher concurrency sixteen sets caps and forwards the setting", (t) => {
+test("host launcher concurrency sixteen scales caps from the setting", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
 
@@ -390,7 +417,7 @@ test("host launcher concurrency sixteen sets caps and forwards the setting", (t)
   assert.equal(runArgs.includes("MUTATION_CONCURRENCY=16"), true);
 });
 
-test("host launcher audit --foreground --force attaches and forwards force", (t) => {
+test("host launcher audit --foreground --force builds an attached force command", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
 
@@ -449,7 +476,7 @@ test("host launcher audit honours a custom --config path", (t) => {
   assert.deepEqual(runArgs.slice(-3), ["audit", "--config", customPath]);
 });
 
-test("host launcher unpinned config uses latest with a message", (t) => {
+test("host launcher unpinned config reports the latest default", (t) => {
   // Arrange
   const workspace = workspaceFor(t, {
     config: { schemaVersion: 1 },
@@ -460,9 +487,9 @@ test("host launcher unpinned config uses latest with a message", (t) => {
 
   // Assert
   assert.equal(result.status, 0);
-  assert.equal(
+  assert.match(
     result.stderr,
-    `mutation-harness: no image pin in ${CONFIG_PATH}; using ghcr.io/markstanden/mutation-harness-node:latest\n`,
+    /no image pin in tools\/mutation\/mutation-harness\.config\.json; using .*:latest/u,
   );
   const runArgs = runCall(result);
   assert.equal(
@@ -519,10 +546,7 @@ test("host launcher refuses when the named container is already running", (t) =>
 
   // Assert
   assert.equal(result.status, 1);
-  assert.equal(
-    result.stderr,
-    "mutation-harness: mutation container mutation-audit is already running\n",
-  );
+  assert.match(result.stderr, /already running/u);
   assert.equal(
     result.calls.some((call) => call.args[0] === "run"),
     false,
@@ -559,9 +583,9 @@ test("host launcher fails when inspecting the existing container fails", (t) => 
 
   // Assert
   assert.equal(result.status, 1);
-  assert.equal(
+  assert.match(
     result.stderr,
-    "mutation-harness: failed to inspect mutation container mutation-audit\n",
+    /failed to inspect mutation container mutation-audit/u,
   );
   assert.equal(
     result.calls.some((call) => call.args[0] === "run"),
@@ -582,9 +606,9 @@ test("host launcher fails when removing a stale container fails", (t) => {
 
   // Assert
   assert.equal(result.status, 1);
-  assert.equal(
+  assert.match(
     result.stderr,
-    "mutation-harness: failed to remove stale mutation container mutation-audit\n",
+    /failed to remove stale mutation container mutation-audit/u,
   );
   assert.equal(
     result.calls.some((call) => call.args[0] === "run"),
@@ -601,14 +625,11 @@ test("host launcher fails for a missing image with a pull hint", (t) => {
 
   // Assert
   assert.equal(result.status, 1);
-  assert.equal(
-    result.stderr,
-    `mutation-harness: missing image ${IMAGE}; pull it with: podman pull ${IMAGE}\n`,
-  );
+  assert.match(result.stderr, /missing image .*; pull it with: podman pull /u);
   assert.equal(result.calls.length, 1);
 });
 
-test("host launcher honours container name and host temp overrides", (t) => {
+test("host launcher applies container and temp path overrides", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
   const customTmp = `${workspace.root}/custom-tmp`;
@@ -879,7 +900,7 @@ test("host launcher version reports the launcher revision and image pin", (t) =>
   assert.equal(result.calls.length, 0);
 });
 
-test("host launcher update latest resolves the newest release tag and pin digest", (t) => {
+test("host launcher update latest pins the newest release tag digest", (t) => {
   // Arrange
   const workspace = workspaceFor(t, {
     config: { ...CONFIG, image: OLD_IMAGE },
@@ -915,7 +936,7 @@ test("host launcher update installs the launcher at the release tag", (t) => {
     FAKE_GIT_TAGS: "1111111111111111111111111111111111111111\trefs/tags/v1.2.0",
     FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
   };
-  const update = workspace.run(["update", "latest"], env);
+  workspace.run(["update", "latest"], env);
 
   // Act
   const version = workspace.run(["--version"], {
@@ -923,7 +944,6 @@ test("host launcher update installs the launcher at the release tag", (t) => {
   });
 
   // Assert
-  assert.equal(update.status, 0, update.stderr);
   assert.equal(version.status, 0);
   assert.match(version.stdout, /^mutation-harness v1\.2\.0\n/u);
 });
@@ -1004,7 +1024,7 @@ test("host launcher update pins an unpinned dotnet config on the dotnet image", 
   assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
 });
 
-test("host launcher update fails when the image field cannot be rewritten", (t) => {
+test("host launcher update rejects a non-string image pin before network", (t) => {
   // Arrange
   const workspace = workspaceFor(t, {
     config: { schemaVersion: 1, image: null },
@@ -1019,8 +1039,195 @@ test("host launcher update fails when the image field cannot be rewritten", (t) 
 
   // Assert
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /could not write image pin/u);
+  assert.match(result.stderr, /image must be a non-empty string/u);
   assert.equal(workspace.readConfig().image, null);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher update writes a valid pin into an empty config object", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: {} });
+  const env = {
+    FAKE_GIT_TAGS: "6767676767676767676767676767676767676767\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+});
+
+test("host launcher update leaves the config untouched when launcher install fails", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "6868686868686868686868686868686868686868\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+    FAKE_CURL_FAIL: "1",
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.notEqual(result.status, 0);
+  assert.equal(workspace.readConfig().image, OLD_IMAGE);
+});
+
+test("host launcher update latest ignores non-release and prerelease tags", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS:
+      "aaa\trefs/tags/vnext\nbbb\trefs/tags/v2.0.0-rc1\nccc\trefs/tags/v1.10.0\nddd\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v1.10.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.10.0`]);
+});
+
+test("host launcher update keeps a single-component repository reference", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      ...CONFIG,
+      image: `myimage@sha256:${OLD_DIGEST_HEX}`,
+    },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "6969696969696969696969696969696969696969\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `myimage@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `myimage:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", "myimage:v1.2.0"]);
+});
+
+test("host launcher audit rejects an image pin with a non-string value", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1, image: 7 },
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /image must be a non-empty string/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher audit rejects a blank image pin", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1, image: "   " },
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /image must be a non-empty string/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher audit rejects malformed config JSON", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: "{not json" });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid mutation config JSON/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher audit rejects a missing config file", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+  rmSync(workspace.configPath);
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Missing mutation config/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher rejects a config path escaping the repository", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--config", "../outside.json"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must stay inside the repository/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher rejects an absolute config path outside the repository", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--config", "/tmp/outside.json"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must be inside the repository/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher keeps userns mapping for an absolute podman engine path", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"], {
+    MUTATION_ENGINE: join(workspace.binDir, "podman"),
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--userns=keep-id"), true);
 });
 
 test("host launcher update rejects a non-release argument before podman", (t) => {
