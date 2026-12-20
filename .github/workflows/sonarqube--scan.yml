@@ -1,0 +1,74 @@
+---
+name: "SonarQube"
+
+# CI-based SonarQube Cloud analysis with secretless GitHub OIDC: the auth
+# action exchanges the job's OIDC token for a short-lived project token, so no
+# SONAR_TOKEN secret is stored. Automatic Analysis is off at project level;
+# this workflow is the only analysis producer and makes sonar-project.properties
+# take effect.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: sonarqube-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: SonarQube
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      # Lets the job request the GitHub OIDC identity token exchanged by
+      # SonarSource/sonarqube-auth-action for an ephemeral project token.
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history so SCM blame and the new-code period work.
+          fetch-depth: 0
+          # zizmor (artipacked): leave no credentials in .git/config.
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        # githubactions:S6505: no dependency in this lockfile installs a
+        # lifecycle script, so the install must not allow any to run.
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Test with coverage
+        # Writes coverage/lcov.info for sonar.javascript.lcov.reportPaths.
+        run: npm run test:coverage
+
+      - name: Authenticate to SonarQube Cloud
+        id: auth
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          # Do not export the ephemeral token to later third-party
+          # actions; pass it only to the scanner step.
+          export-env: false
+
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        env:
+          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+            -Dsonar.qualitygate.wait=true
