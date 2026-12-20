@@ -1332,7 +1332,7 @@ export function compareReport(
       codepointOrder(left.file, right.file),
   );
   const conversionLines = conversions.map((entry) => {
-    const replacement = entry.replacement.replaceAll("\n", "\\n");
+    const replacement = entry.replacement.replaceAll("\n", String.raw`\n`);
     return `- \`${entry.file}:${entry.line}\` ${entry.from} → ${entry.to} \`${entry.mutator}\` → \`${replacement}\``;
   });
   const markdown =
@@ -1361,10 +1361,10 @@ export function compareReport(
     markdown,
     console: [
       `added=${diff.added.length} removed=${diff.removed.length} unchanged=${diff.unchanged} converted=${conversions.length}`,
-      ...ordered.map(
-        (entry) =>
-          `  +${entry.added} -${entry.removed}${entry.converted > 0 ? ` ~${entry.converted}` : ""} ${entry.file}`,
-      ),
+      ...ordered.map((entry) => {
+        const converted = entry.converted > 0 ? ` ~${entry.converted}` : "";
+        return `  +${entry.added} -${entry.removed}${converted} ${entry.file}`;
+      }),
     ],
   };
 }
