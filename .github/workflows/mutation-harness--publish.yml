@@ -2,8 +2,8 @@ name: "Publish Mutation Harness Images"
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    tags:
+      - "v*"
 
 concurrency:
   group: mutation-harness-publish
@@ -16,7 +16,7 @@ jobs:
       contents: read
       packages: write
     outputs:
-      shortsha: ${{ steps.hashes.outputs.shortsha }}
+      tag: ${{ steps.hashes.outputs.tag }}
       node_digest: ${{ steps.node.outputs.digest }}
       dotnet_digest: ${{ steps.dotnet.outputs.digest }}
     steps:
@@ -26,11 +26,16 @@ jobs:
           # zizmor (artipacked): leave no credentials in .git/config.
           persist-credentials: false
 
-      - name: Compute immutable tag
+      - name: Validate release tag
         id: hashes
         shell: bash
         run: |
-          echo "shortsha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          tag="${GITHUB_REF_NAME}"
+          if ! [[ "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "release tag must be vMAJOR.MINOR.PATCH; got: ${tag}" >&2
+              exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
@@ -53,7 +58,9 @@ jobs:
           file: Containerfile.node
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/mutation-harness-node:${{ steps.hashes.outputs.shortsha }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/mutation-harness-node:${{ steps.hashes.outputs.tag }}
+            ghcr.io/${{ github.repository_owner }}/mutation-harness-node:latest
 
       - name: Build and push dotnet image
         id: dotnet
@@ -63,4 +70,6 @@ jobs:
           file: Containerfile.dotnet
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/mutation-harness-dotnet:${{ steps.hashes.outputs.shortsha }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/mutation-harness-dotnet:${{ steps.hashes.outputs.tag }}
+            ghcr.io/${{ github.repository_owner }}/mutation-harness-dotnet:latest

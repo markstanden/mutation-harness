@@ -1,0 +1,839 @@
+// Tests for cli/mutation-harness: host launcher configuration, container
+// lifecycle, concurrency caps, engine commands, version report and update,
+// using fake git/podman/curl on a controlled PATH.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const CLI = new URL("../cli/mutation-harness", import.meta.url);
+const INSTALL_SH = new URL("../cli/install.sh", import.meta.url);
+
+const DIGEST_HEX = "a".repeat(64);
+const OLD_DIGEST_HEX = "b".repeat(64);
+const NEW_DIGEST_HEX = "c".repeat(64);
+const IMAGE = `ghcr.io/markstanden/mutation-harness-node:v1.2.3@sha256:${DIGEST_HEX}`;
+const OLD_IMAGE = `ghcr.io/markstanden/mutation-harness-node:v1.0.0@sha256:${OLD_DIGEST_HEX}`;
+const REPO = "ghcr.io/markstanden/mutation-harness-node";
+const CONFIG_PATH = "tools/mutation/mutation-harness.config.json";
+
+const CONFIG = {
+  schemaVersion: 1,
+  image: IMAGE,
+  coverage: { command: "npm run test:coverage" },
+  stryker: {
+    cwd: ".",
+    command: "stryker run tools/mutation/stryker.config.mts",
+    report: ".mutation-testing/report.json",
+  },
+};
+
+const FAKE_PODMAN = `#!/usr/bin/env bash
+set -euo pipefail
+{
+    printf 'CALL\\n'
+    for arg in "$@"; do
+        printf 'ARG:%s\\n' "$arg"
+    done
+} >> "$FAKE_PODMAN_LOG"
+case "\${1:-}" in
+    image)
+        if [ "\${2:-}" = "inspect" ]; then
+            if [ "\${FAKE_IMAGE_MISSING:-0}" = "1" ]; then exit 1; fi
+            if [ -n "\${FAKE_REPO_DIGEST:-}" ]; then
+                printf '%s\\n' "\${FAKE_REPO_DIGEST}"
+            fi
+            exit 0
+        fi
+        ;;
+    container)
+        if [ "\${2:-}" = "inspect" ]; then
+            if [ "\${FAKE_CONTAINER_EXISTS:-0}" = "1" ]; then exit 0; fi
+            exit 1
+        fi
+        ;;
+    inspect)
+        if [ "\${FAKE_INSPECT_FAIL:-0}" = "1" ]; then exit 1; fi
+        printf '%s\\n' "\${FAKE_RUNNING:-false}"
+        exit 0
+        ;;
+    rm)
+        if [ "\${FAKE_RM_FAIL:-0}" = "1" ]; then exit 1; fi
+        exit 0
+        ;;
+    pull)
+        exit "\${FAKE_PULL_STATUS:-0}"
+        ;;
+    run)
+        exit "\${FAKE_RUN_STATUS:-0}"
+        ;;
+esac
+exit 0
+`;
+
+const FAKE_GIT = `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+    *"ls-remote"*)
+        if [ -n "\${FAKE_GIT_TAGS:-}" ]; then
+            printf '%s\\n' "\${FAKE_GIT_TAGS}"
+            exit 0
+        fi
+        exit 1
+        ;;
+    *"rev-parse --show-toplevel"*)
+        if [ -n "\${FAKE_GIT_ROOT:-}" ] && [[ "$*" == *"\${FAKE_GIT_ROOT}"* ]]; then
+            printf '%s\\n' "\${FAKE_GIT_ROOT}"
+            exit 0
+        fi
+        exit 1
+        ;;
+    *"rev-parse HEAD"*)
+        printf '%s\\n' "\${FAKE_GIT_HEAD:-0000000000000000000000000000000000000000}"
+        exit 0
+        ;;
+esac
+exit 1
+`;
+
+const FAKE_CURL = `#!/usr/bin/env bash
+set -euo pipefail
+dest=""
+url=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o)
+            dest="$2"
+            shift 2
+            ;;
+        -*)
+            shift
+            ;;
+        *)
+            url="$1"
+            shift
+            ;;
+    esac
+done
+if [ -z "\${dest}" ] || [ -z "\${FAKE_REMOTE_DIR:-}" ]; then
+    exit 1
+fi
+case "\${url}" in
+    */cli/install.sh)
+        cp "\${FAKE_REMOTE_DIR}/install.sh" "\${dest}"
+        ;;
+    */cli/mutation-harness)
+        cp "\${FAKE_REMOTE_DIR}/mutation-harness" "\${dest}"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+`;
+
+interface Workspace {
+  readonly root: string;
+  readonly binDir: string;
+  readonly hostTmp: string;
+  readonly logPath: string;
+  readonly remoteDir: string;
+  readonly configPath: string;
+  readonly env: NodeJS.ProcessEnv;
+  run(
+    args?: readonly string[],
+    env?: Record<string, string>,
+  ): {
+    status: number;
+    stdout: string;
+    stderr: string;
+    calls: { args: string[] }[];
+  };
+  readConfig(): Record<string, unknown>;
+  writeConfig(config: unknown, path?: string): void;
+}
+
+// Why use real filesystem and subprocess here: the host launcher is bash; a temp consumer layout with fake git/podman/curl on a controlled PATH exercises its real argv, config and lifecycle contract.
+function makeWorkspace({
+  config = CONFIG,
+  configPath = CONFIG_PATH,
+}: {
+  config?: unknown;
+  configPath?: string;
+} = {}): Workspace {
+  const rawRoot = mkdtempSync(join(tmpdir(), "mutation-harness-host-cli-"));
+  const root = realpathSync(rawRoot);
+  const toolDir = join(root, "tools", "mutation");
+  mkdirSync(toolDir, { recursive: true });
+  const configHostPath = join(root, configPath);
+  writeFileSync(configHostPath, `${JSON.stringify(config, null, 4)}\n`);
+  const binDir = join(root, "bin");
+  mkdirSync(binDir);
+  const cliPath = join(binDir, "mutation-harness");
+  copyFileSync(CLI, cliPath);
+  chmodSync(cliPath, 0o755);
+  const remoteDir = join(root, "remote");
+  mkdirSync(remoteDir);
+  copyFileSync(INSTALL_SH, join(remoteDir, "install.sh"));
+  copyFileSync(CLI, join(remoteDir, "mutation-harness"));
+  for (const [name, content] of [
+    ["podman", FAKE_PODMAN],
+    ["git", FAKE_GIT],
+    ["curl", FAKE_CURL],
+  ] as const) {
+    writeFileSync(join(binDir, name), content, { mode: 0o755 });
+  }
+  const hostTmp = join(root, "host-tmp");
+  const logPath = join(root, "podman.log");
+  const env: NodeJS.ProcessEnv = {
+    PATH: `${binDir}:/usr/bin:/bin`,
+    HOME: join(root, "home"),
+    MUTATION_AUDIT_HOST_TMP: hostTmp,
+    FAKE_PODMAN_LOG: logPath,
+    FAKE_GIT_ROOT: root,
+    FAKE_REMOTE_DIR: remoteDir,
+    MUTATION_HARNESS_BIN_DIR: binDir,
+  };
+  return {
+    root,
+    binDir,
+    hostTmp,
+    logPath,
+    remoteDir,
+    configPath: configHostPath,
+    env,
+    run(args = [], extraEnv = {}) {
+      const result = spawnSync(cliPath, [...args], {
+        cwd: root,
+        env: { ...env, ...extraEnv },
+        encoding: "utf8",
+      });
+      const calls = existsSync(logPath)
+        ? parseCalls(readFileSync(logPath, "utf8"))
+        : [];
+      return {
+        status: result.status ?? 1,
+        stdout: result.stdout ?? "",
+        stderr: result.stderr ?? "",
+        calls,
+      };
+    },
+    readConfig() {
+      return JSON.parse(readFileSync(configHostPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+    },
+    writeConfig(next, path = configPath) {
+      writeFileSync(
+        join(root, path),
+        typeof next === "string" ? next : `${JSON.stringify(next, null, 4)}\n`,
+      );
+    },
+  };
+}
+
+function parseCalls(log: string): { args: string[] }[] {
+  const calls: { args: string[] }[] = [];
+  let current: string[] | null = null;
+  for (const line of log.split("\n")) {
+    if (line === "CALL") {
+      if (current !== null) {
+        calls.push({ args: current });
+      }
+      current = [];
+      continue;
+    }
+    if (line.startsWith("ARG:") && current !== null) {
+      current.push(line.slice(4));
+    }
+  }
+  if (current !== null) {
+    calls.push({ args: current });
+  }
+  return calls;
+}
+
+function workspaceFor(
+  t: { after(fn: () => void): void },
+  options: Parameters<typeof makeWorkspace>[0] = {},
+): Workspace {
+  const workspace = makeWorkspace(options);
+  t.after(() => rmSync(workspace.root, { recursive: true, force: true }));
+  return workspace;
+}
+
+function argAfter(args: readonly string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  return index === -1 ? undefined : args[index + 1];
+}
+
+function runCall(result: { calls: { args: string[] }[] }): string[] {
+  return result.calls.find((call) => call.args[0] === "run")?.args ?? [];
+}
+
+test("host launcher --help prints usage without calling podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["--help"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /^usage: mutation-harness /u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher rejects an unknown command", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["frobnicate"]);
+
+  // Assert
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown command: frobnicate/u);
+  assert.equal(result.calls.length, 0);
+});
+
+// Why not use property here: fixed invalid concurrency strings pin the bash regex boundary, not a generated numeric law.
+for (const invalid of ["-1", "0", "abc", "08", " 4", "4 "]) {
+  test(`host launcher rejects invalid concurrency ${JSON.stringify(invalid)} before podman`, (t) => {
+    // Arrange
+    const workspace = workspaceFor(t);
+
+    // Act
+    const result = workspace.run(["audit"], {
+      MUTATION_CONCURRENCY: invalid,
+    });
+
+    // Assert
+    assert.equal(result.status, 2);
+    assert.match(
+      result.stderr,
+      /^MUTATION_CONCURRENCY must be a positive integer; got: /u,
+    );
+    assert.equal(result.calls.length, 0);
+  });
+}
+
+test("host launcher audit uses the config image, detached lifecycle and caps", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.deepEqual(
+    result.calls.map((call) => call.args[0]),
+    ["image", "container", "run"],
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs[0], "run");
+  assert.equal(runArgs.includes("-d"), true);
+  assert.equal(runArgs.includes("--rm"), false);
+  assert.equal(runArgs.includes("--cpus=4"), true);
+  assert.equal(runArgs.includes("--memory=4g"), true);
+  assert.equal(runArgs.includes("--memory-swap=4g"), true);
+  assert.equal(runArgs.includes("--pids-limit=512"), true);
+  assert.equal(runArgs.includes("MUTATION_CONCURRENCY=4"), true);
+  assert.equal(runArgs.includes(`${workspace.root}:/work:rw`), true);
+  assert.equal(runArgs.includes(`${workspace.hostTmp}:/mutation-tmp:rw`), true);
+  assert.equal(runArgs.includes("TMPDIR=/mutation-tmp"), true);
+  assert.equal(runArgs.includes("HOME=/tmp"), true);
+  assert.equal(runArgs.includes("--init"), true);
+  assert.equal(runArgs.includes("--userns=keep-id"), true);
+  assert.match(argAfter(runArgs, "--user") ?? "", /^\d+:\d+$/u);
+  assert.equal(argAfter(runArgs, "--name"), "mutation-audit");
+  assert.equal(runArgs.includes(IMAGE), true);
+  assert.deepEqual(runArgs.slice(-3), ["audit", "--config", CONFIG_PATH]);
+  assert.equal(existsSync(workspace.hostTmp), true);
+  assert.match(result.stdout, /started mutation-audit; follow logs:/u);
+  assert.match(
+    result.stdout,
+    /stop gracefully: podman stop -t 120 mutation-audit/u,
+  );
+});
+
+test("host launcher concurrency sixteen sets caps and forwards the setting", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], { MUTATION_CONCURRENCY: "16" });
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--cpus=16"), true);
+  assert.equal(runArgs.includes("--memory=16g"), true);
+  assert.equal(runArgs.includes("--memory-swap=16g"), true);
+  assert.equal(runArgs.includes("--pids-limit=2048"), true);
+  assert.equal(runArgs.includes("MUTATION_CONCURRENCY=16"), true);
+});
+
+test("host launcher audit --foreground --force attaches and forwards force", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--foreground", "--force"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--rm"), true);
+  assert.equal(runArgs.includes("-d"), false);
+  assert.deepEqual(runArgs.slice(-4), [
+    "audit",
+    "--config",
+    CONFIG_PATH,
+    "--force",
+  ]);
+  assert.equal(result.stdout, "");
+});
+
+test("host launcher -f --dry runs only the dry command without force", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["dry", "-f", "--force"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--rm"), true);
+  assert.deepEqual(runArgs.slice(-3), ["dry", "--config", CONFIG_PATH]);
+  assert.equal(runArgs.includes("--force"), false);
+});
+
+test("host launcher audit honours a custom --config path", (t) => {
+  // Arrange
+  const customPath = "tools/mutation/alt.json";
+  const workspace = workspaceFor(t, {
+    configPath: customPath,
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+
+  // Act
+  const result = workspace.run([
+    "audit",
+    "--config",
+    customPath,
+    "--foreground",
+  ]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(OLD_IMAGE), true);
+  assert.deepEqual(runArgs.slice(-3), ["audit", "--config", customPath]);
+});
+
+test("host launcher unpinned config uses latest with a message", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1 },
+  });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ghcr.io/markstanden/mutation-harness-node:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(
+    runArgs.includes("ghcr.io/markstanden/mutation-harness-node:latest"),
+    true,
+  );
+});
+
+test("host launcher rejects an explicit latest image pin before podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      image: "ghcr.io/markstanden/mutation-harness-node:latest",
+    },
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /omit "image" to use latest/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher rejects a non-digest image pin before podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      image: "ghcr.io/markstanden/mutation-harness-node:v1.2.3",
+    },
+  });
+
+  // Act
+  const result = workspace.run(["audit"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /digest-pinned reference/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher refuses when the named container is already running", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], {
+    FAKE_CONTAINER_EXISTS: "1",
+    FAKE_RUNNING: "true",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.equal(
+    result.stderr,
+    "mutation-harness: mutation container mutation-audit is already running\n",
+  );
+  assert.equal(
+    result.calls.some((call) => call.args[0] === "run"),
+    false,
+  );
+});
+
+test("host launcher removes a stale stopped container before running", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], {
+    FAKE_CONTAINER_EXISTS: "1",
+    FAKE_RUNNING: "false",
+  });
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.deepEqual(
+    result.calls.map((call) => call.args[0]),
+    ["image", "container", "inspect", "rm", "run"],
+  );
+});
+
+test("host launcher fails when inspecting the existing container fails", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], {
+    FAKE_CONTAINER_EXISTS: "1",
+    FAKE_INSPECT_FAIL: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.equal(
+    result.stderr,
+    "mutation-harness: failed to inspect mutation container mutation-audit\n",
+  );
+  assert.equal(
+    result.calls.some((call) => call.args[0] === "run"),
+    false,
+  );
+});
+
+test("host launcher fails when removing a stale container fails", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], {
+    FAKE_CONTAINER_EXISTS: "1",
+    FAKE_RUNNING: "false",
+    FAKE_RM_FAIL: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.equal(
+    result.stderr,
+    "mutation-harness: failed to remove stale mutation container mutation-audit\n",
+  );
+  assert.equal(
+    result.calls.some((call) => call.args[0] === "run"),
+    false,
+  );
+});
+
+test("host launcher fails for a missing image with a pull hint", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], { FAKE_IMAGE_MISSING: "1" });
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: missing image ${IMAGE}; pull it with: podman pull ${IMAGE}\n`,
+  );
+  assert.equal(result.calls.length, 1);
+});
+
+test("host launcher honours container name and host temp overrides", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+  const customTmp = `${workspace.root}/custom-tmp`;
+
+  // Act
+  const result = workspace.run(["audit"], {
+    MUTATION_CONTAINER: "custom-audit",
+    MUTATION_AUDIT_HOST_TMP: customTmp,
+  });
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.equal(argAfter(runArgs, "--name"), "custom-audit");
+  assert.equal(runArgs.includes(`${customTmp}:/mutation-tmp:rw`), true);
+  assert.equal(existsSync(customTmp), true);
+  assert.match(result.stdout, /started custom-audit; follow logs:/u);
+});
+
+test("host launcher foreground propagates the podman run status", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"], {
+    FAKE_RUN_STATUS: "7",
+  });
+
+  // Assert
+  assert.equal(result.status, 7);
+});
+
+test("host launcher detached propagates the podman run status", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit"], { FAKE_RUN_STATUS: "6" });
+
+  // Assert
+  assert.equal(result.status, 6);
+  assert.equal(result.stdout, "");
+});
+
+for (const command of ["summary", "baseline", "validate-config"] as const) {
+  test(`host launcher ${command} runs an ephemeral container command`, (t) => {
+    // Arrange
+    const workspace = workspaceFor(t);
+
+    // Act
+    const result = workspace.run([command]);
+
+    // Assert
+    assert.equal(result.status, 0);
+    assert.deepEqual(
+      result.calls.map((call) => call.args[0]),
+      ["image", "run"],
+    );
+    const runArgs = runCall(result);
+    assert.deepEqual(runArgs.slice(0, 2), ["run", "--rm"]);
+    assert.equal(runArgs.includes("-d"), false);
+    assert.equal(runArgs.includes("--name"), false);
+    assert.equal(runArgs.includes("--init"), false);
+    assert.equal(runArgs.includes(`${workspace.root}:/work:rw`), true);
+    assert.equal(runArgs.includes(IMAGE), true);
+    assert.deepEqual(runArgs.slice(-3), [command, "--config", CONFIG_PATH]);
+  });
+}
+
+test("host launcher compare rejects missing operands with usage", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["compare", "before.json"]);
+
+  // Assert
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /^usage: compare /u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher compare forwards report paths to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run([
+    "compare",
+    ".mutation-testing/before.json",
+    ".mutation-testing/after.json",
+    "out",
+  ]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-4), [
+    "compare",
+    ".mutation-testing/before.json",
+    ".mutation-testing/after.json",
+    "out",
+  ]);
+});
+
+test("host launcher version reports the launcher revision and image pin", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["--version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, `mutation-harness unknown\nimage ${IMAGE}\n`);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher update latest resolves the newest release tag and pin digest", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const newPin = `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`;
+  const env = {
+    FAKE_GIT_TAGS: `1111111111111111111111111111111111111111\trefs/tags/v1.2.0\n2222222222222222222222222222222222222222\trefs/tags/v1.1.0`,
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(workspace.readConfig().image, newPin);
+  assert.deepEqual(workspace.readConfig().coverage, CONFIG.coverage);
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.2.0`]);
+  assert.match(result.stdout, /working-tree change — commit it/u);
+  assert.match(
+    result.stdout,
+    new RegExp(newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
+  );
+
+  // Act
+  const version = workspace.run(["--version"], {
+    FAKE_GIT_TAGS: env.FAKE_GIT_TAGS,
+  });
+
+  // Assert
+  assert.equal(version.status, 0);
+  assert.match(version.stdout, /^mutation-harness v1\.2\.0\n/u);
+  assert.match(
+    version.stdout,
+    new RegExp(
+      `^image ${newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`,
+      "mu",
+    ),
+  );
+});
+
+test("host launcher update pins an unpinned config on the default node image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1 },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "4444444444444444444444444444444444444444\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(workspace.readConfig(), {
+    image: `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+    schemaVersion: 1,
+  });
+});
+
+test("host launcher update accepts an explicit release tag", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { ...CONFIG, image: OLD_IMAGE },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "3333333333333333333333333333333333333333\trefs/tags/v1.3.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "v1.3.0"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v1.3.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.3.0`]);
+});
+
+test("host launcher update rejects a non-release argument before podman", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["update", "banana"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid release tag/u);
+  assert.equal(result.calls.length, 0);
+});
+
+test("host launcher update fails loudly when no release tag resolves", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["update", "latest"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /cannot resolve latest release tag/u);
+  assert.equal(result.calls.length, 0);
+});

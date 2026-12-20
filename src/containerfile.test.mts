@@ -73,7 +73,7 @@ for (const { name, user, base } of [
     assert.match(content, /COPY src \/opt\/mutation-harness\/src/u);
     assert.doesNotMatch(
       content,
-      /mutation\.config\.json|tools\/mutation|BASELINE\.md|\.mutation-testing/u,
+      /mutation(?:-harness)?\.config\.json|tools\/mutation|BASELINE\.md|\.mutation-testing/u,
     );
   });
 }

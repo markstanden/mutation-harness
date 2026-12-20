@@ -1,0 +1,595 @@
+#!/usr/bin/env bash
+# cli/mutation-harness — installed host launcher for the mutation-harness
+# engine. Runs the engine inside a digest-pinned container image, owns the
+# host-side podman lifecycle, concurrency caps and mounts, and provides
+# `version` and `update` for the launcher and consumer image pin.
+#
+# Needs only git + podman/docker (plus curl or wget for update). Install with
+# cli/install.sh (normally ~/.local/bin/mutation-harness).
+#
+# Environment:
+#   MUTATION_CONCURRENCY         Stryker workers and container cap size (default 4)
+#   MUTATION_CONTAINER           detached/foreground container name (default mutation-audit)
+#   MUTATION_AUDIT_HOST_TMP      host temp directory mounted at /mutation-tmp
+#   MUTATION_HARNESS_BIN_DIR     install directory used by cli/install.sh
+#   MUTATION_OFFLINE             make update refuse rather than reach the network
+
+set -euo pipefail
+
+CONFIG_FILE="tools/mutation/mutation-harness.config.json"
+IMAGE_OWNER="markstanden"
+IMAGE_REPO_NODE="ghcr.io/${IMAGE_OWNER}/mutation-harness-node"
+SOURCE_URL="https://github.com/${IMAGE_OWNER}/mutation-harness.git"
+RAW_BASE="https://raw.githubusercontent.com/${IMAGE_OWNER}/mutation-harness"
+PROGRAM="$(basename "${BASH_SOURCE[0]}")"
+LAUNCHER_REV=""
+DEFAULT_CONTAINER="mutation-audit"
+DEFAULT_HOST_TMP="/var/tmp/mutation-audit"
+AUDIT_TMP="/mutation-tmp"
+DEFAULT_CONCURRENCY=4
+DIGEST_PIN_RE='^[^@[:space:]]+@sha256:[0-9a-f]{64}$'
+RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+UPDATE_WORK=""
+
+usage() {
+	cat <<'EOF'
+usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
+       mutation-harness dry [--foreground|-f] [--config <path>]
+       mutation-harness summary [--config <path>]
+       mutation-harness baseline [--config <path>]
+       mutation-harness validate-config [--config <path>]
+       mutation-harness compare <before> <after> [out-dir]
+       mutation-harness version | --version
+       mutation-harness update [<vX.Y.Z>|latest] [--config <path>]
+
+  --foreground, -f  run attached and remove the containing container on exit
+  --force           forward --force to StrykerJS
+  --config          consumer config path (default tools/mutation/mutation-harness.config.json)
+  --help, -h        print this message
+
+An omitted image pin in the config uses the latest published image and says so.
+MUTATION_CONCURRENCY sets Stryker workers and container caps (default 4).
+MUTATION_CONTAINER and MUTATION_AUDIT_HOST_TMP override container and temp defaults.
+EOF
+}
+
+die() {
+	echo "${PROGRAM}: $*" >&2
+	exit 1
+}
+
+download() {
+	local url="$1" dest="$2"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL -o "${dest}" "${url}"
+		return 0
+	fi
+	if command -v wget >/dev/null 2>&1; then
+		wget -q -O "${dest}" "${url}"
+		return 0
+	fi
+	die "neither curl nor wget is available to download ${url}"
+}
+
+repo_root() {
+	git -C "${PWD}" rev-parse --show-toplevel 2>/dev/null ||
+		die "not inside a git repository"
+}
+
+repo_root_soft() {
+	git -C "${PWD}" rev-parse --show-toplevel 2>/dev/null || true
+	return 0
+}
+
+pick_engine() {
+	local engine="${MUTATION_ENGINE:-}"
+	if [[ -n "${engine}" ]]; then
+		command -v "${engine}" >/dev/null 2>&1 ||
+			die "container engine not found: ${engine}"
+		echo "${engine}"
+		return 0
+	fi
+	if command -v podman >/dev/null 2>&1; then
+		echo "podman"
+		return 0
+	fi
+	if command -v docker >/dev/null 2>&1; then
+		echo "docker"
+		return 0
+	fi
+	die "no container engine found — install podman or docker"
+}
+
+resolve_config_rel() {
+	local root="$1" path="$2"
+	if [[ "${path}" == /* ]]; then
+		if [[ "${path}" == "${root}/"* ]]; then
+			echo "${path#"${root}/"}"
+			return 0
+		fi
+		die "config path must be inside the repository: ${path}"
+	fi
+	echo "${path#./}"
+}
+
+# Print the configured immutable image pin, `unpinned` when the config or its
+# `image` key is absent, or `invalid:<value>` in soft mode. A written pin must
+# be digest-pinned; omitting `image` is the supported way to ride latest.
+read_pin() {
+	local root="$1" config_rel="$2" mode="${3:-strict}"
+	local file="${root}/${config_rel}" pin
+	if [[ ! -f "${file}" ]]; then
+		echo "unpinned"
+		return 0
+	fi
+	pin="$(tr -d '[:space:]' <"${file}" |
+		sed -n 's/.*"image":"\([^"]*\)".*/\1/p')"
+	if [[ -z "${pin}" ]]; then
+		echo "unpinned"
+		return 0
+	fi
+	if [[ ! "${pin}" =~ ${DIGEST_PIN_RE} ]]; then
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:${pin}"
+			return 1
+		fi
+		die "${config_rel} image must be a digest-pinned reference ending in @sha256:<64 hex>; omit \"image\" to use latest"
+	fi
+	if [[ "${pin%%@*}" == *":latest" ]]; then
+		if [[ "${mode}" == "soft" ]]; then
+			echo "invalid:${pin}"
+			return 1
+		fi
+		die "${config_rel} image must not use the mutable latest tag; omit \"image\" to use latest"
+	fi
+	echo "${pin}"
+}
+
+resolve_image() {
+	local root="$1" config_rel="$2" pin
+	pin="$(read_pin "${root}" "${config_rel}" strict)"
+	if [[ "${pin}" == "unpinned" ]]; then
+		IMAGE="${IMAGE_REPO_NODE}:latest"
+		echo "${PROGRAM}: no image pin in ${config_rel}; using ${IMAGE}" >&2
+		return 0
+	fi
+	IMAGE="${pin}"
+}
+
+validate_concurrency() {
+	CONCURRENCY="${MUTATION_CONCURRENCY:-${DEFAULT_CONCURRENCY}}"
+	if [[ ! "${CONCURRENCY}" =~ ^[1-9][0-9]*$ ]]; then
+		echo "MUTATION_CONCURRENCY must be a positive integer; got: ${CONCURRENCY}" >&2
+		exit 2
+	fi
+}
+
+require_image() {
+	local engine="$1" image="$2"
+	if ! "${engine}" image inspect "${image}" >/dev/null 2>&1; then
+		die "missing image ${image}; pull it with: ${engine} pull ${image}"
+	fi
+}
+
+ensure_container_available() {
+	local engine="$1" container="$2" running
+	if ! "${engine}" container inspect "${container}" >/dev/null 2>&1; then
+		return 0
+	fi
+	if ! running="$("${engine}" inspect --format '{{.State.Running}}' "${container}" 2>/dev/null)"; then
+		die "failed to inspect mutation container ${container}"
+	fi
+	if [[ "${running}" == "true" ]]; then
+		die "mutation container ${container} is already running"
+	fi
+	if ! "${engine}" rm "${container}" >/dev/null 2>&1; then
+		die "failed to remove stale mutation container ${container}"
+	fi
+}
+
+host_ids() {
+	UID_VALUE="$(/usr/bin/id -u)"
+	GID_VALUE="$(/usr/bin/id -g)"
+}
+
+# Run one audit-like container command: lifecycle checks, caps and optional
+# detached mode. Foreground attaches with --rm; default detaches with -d.
+cmd_audit_like() {
+	local verb="$1"
+	shift
+	local foreground=0 force=0 config_rel="${CONFIG_FILE}"
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--foreground | -f)
+			foreground=1
+			shift
+			;;
+		--force)
+			force=1
+			shift
+			;;
+		--config)
+			[[ $# -ge 2 ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			config_rel="$2"
+			shift 2
+			;;
+		--config=*)
+			config_rel="${1#--config=}"
+			[[ -n "${config_rel}" ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			shift
+			;;
+		--help | -h)
+			usage
+			exit 0
+			;;
+		*)
+			echo "${PROGRAM}: unknown argument: $1" >&2
+			exit 2
+			;;
+		esac
+	done
+
+	local root
+	root="$(repo_root)"
+	config_rel="$(resolve_config_rel "${root}" "${config_rel}")"
+	resolve_image "${root}" "${config_rel}"
+	validate_concurrency
+
+	local engine
+	engine="$(pick_engine)"
+	require_image "${engine}" "${IMAGE}"
+
+	local container="${MUTATION_CONTAINER:-${DEFAULT_CONTAINER}}"
+	local host_tmp="${MUTATION_AUDIT_HOST_TMP:-${DEFAULT_HOST_TMP}}"
+	ensure_container_available "${engine}" "${container}"
+	/bin/mkdir -p "${host_tmp}"
+
+	local UID_VALUE GID_VALUE
+	host_ids
+	local args=(run)
+	if [[ "${foreground}" -eq 1 ]]; then
+		args+=(--rm)
+	else
+		args+=(-d)
+	fi
+	args+=(
+		--name "${container}"
+		--init
+		--userns=keep-id
+		--user "${UID_VALUE}:${GID_VALUE}"
+		"--cpus=${CONCURRENCY}"
+		"--memory=${CONCURRENCY}g"
+		"--memory-swap=${CONCURRENCY}g"
+		"--pids-limit=$((CONCURRENCY * 128))"
+		-v "${root}:/work:rw"
+		-v "${host_tmp}:${AUDIT_TMP}:rw"
+		-w /work
+		-e HOME=/tmp
+		-e "TMPDIR=${AUDIT_TMP}"
+		-e "MUTATION_CONCURRENCY=${CONCURRENCY}"
+		"${IMAGE}"
+	)
+	if [[ "${verb}" == "audit" ]]; then
+		args+=(audit --config "${config_rel}")
+		if [[ "${force}" -eq 1 ]]; then
+			args+=(--force)
+		fi
+	else
+		args+=(dry --config "${config_rel}")
+	fi
+
+	if [[ "${foreground}" -eq 1 ]]; then
+		exec "${engine}" "${args[@]}"
+	fi
+	"${engine}" "${args[@]}"
+	echo "started ${container}; follow logs: ${engine} logs -f ${container}"
+	echo "stop gracefully: ${engine} stop -t 120 ${container}"
+}
+
+# Run one short engine command in an unattached disposable container.
+run_ephemeral() {
+	local root="$1" engine="$2" image="$3"
+	shift 3
+	local host_tmp="${MUTATION_AUDIT_HOST_TMP:-${DEFAULT_HOST_TMP}}"
+	/bin/mkdir -p "${host_tmp}"
+	local UID_VALUE GID_VALUE
+	host_ids
+	local args=(
+		run
+		--rm
+		--userns=keep-id
+		--user "${UID_VALUE}:${GID_VALUE}"
+		-v "${root}:/work:rw"
+		-v "${host_tmp}:${AUDIT_TMP}:rw"
+		-w /work
+		-e HOME=/tmp
+		-e "TMPDIR=${AUDIT_TMP}"
+		"${image}"
+	)
+	exec "${engine}" "${args[@]}" "$@"
+}
+
+cmd_config_ephemeral() {
+	local verb="$1"
+	shift
+	local config_rel="${CONFIG_FILE}"
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--config)
+			[[ $# -ge 2 ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			config_rel="$2"
+			shift 2
+			;;
+		--config=*)
+			config_rel="${1#--config=}"
+			[[ -n "${config_rel}" ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			shift
+			;;
+		--help | -h)
+			usage
+			exit 0
+			;;
+		*)
+			echo "${PROGRAM}: unknown argument: $1" >&2
+			exit 2
+			;;
+		esac
+	done
+	local root
+	root="$(repo_root)"
+	config_rel="$(resolve_config_rel "${root}" "${config_rel}")"
+	resolve_image "${root}" "${config_rel}"
+	local engine
+	engine="$(pick_engine)"
+	require_image "${engine}" "${IMAGE}"
+	run_ephemeral "${root}" "${engine}" "${IMAGE}" "${verb}" \
+		--config "${config_rel}"
+}
+
+cmd_compare() {
+	local arg
+	for arg in "$@"; do
+		if [[ "${arg}" == "--help" || "${arg}" == "-h" ]]; then
+			usage
+			exit 0
+		fi
+	done
+	if [[ $# -lt 2 || $# -gt 3 ]]; then
+		echo "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]" >&2
+		exit 2
+	fi
+	local root
+	root="$(repo_root)"
+	resolve_image "${root}" "${CONFIG_FILE}"
+	local engine
+	engine="$(pick_engine)"
+	require_image "${engine}" "${IMAGE}"
+	run_ephemeral "${root}" "${engine}" "${IMAGE}" compare "$@"
+}
+
+cmd_version() {
+	local rev="${LAUNCHER_REV:-unknown}"
+	echo "mutation-harness ${rev}"
+	local root
+	root="$(repo_root_soft)"
+	if [[ -z "${root}" || ! -f "${root}/${CONFIG_FILE}" ]]; then
+		echo "image none"
+		return 0
+	fi
+	local token
+	token="$(read_pin "${root}" "${CONFIG_FILE}" soft 2>/dev/null || true)"
+	case "${token}" in
+	unpinned | missing)
+		echo "image ${IMAGE_REPO_NODE}:latest (unpinned)"
+		;;
+	invalid:*)
+		echo "image invalid"
+		;;
+	*)
+		echo "image ${token}"
+		;;
+	esac
+}
+
+validate_release_tag() {
+	local tag="$1"
+	if [[ ! "${tag}" =~ ${RELEASE_TAG_RE} ]]; then
+		die "invalid release tag '${tag}' — expected vMAJOR.MINOR.PATCH"
+	fi
+}
+
+remote_latest_tag() {
+	local out
+	out="$(git ls-remote --tags --refs --sort=-v:refname \
+		"${SOURCE_URL}" 'refs/tags/v*' 2>/dev/null || true)"
+	if [[ -z "${out}" ]]; then
+		return 0
+	fi
+	out="${out%%$'\n'*}"
+	echo "${out##*refs/tags/}"
+}
+
+write_image_pin() {
+	local file="$1" pin="$2"
+	if grep -q '"image"' "${file}"; then
+		sed -i "s|\\(\"image\"[[:space:]]*:[[:space:]]*\"\\)[^\"]*\\(\"\\)|\\1${pin}\\2|" "${file}"
+		return 0
+	fi
+	sed -i "0,/^[[:space:]]*{/s|^[[:space:]]*{|&\\n    \"image\": \"${pin}\",|" "${file}"
+}
+
+install_launcher_at() {
+	local rev="$1"
+	UPDATE_WORK="$(mktemp -d)"
+	trap 'rm -rf "${UPDATE_WORK}"' EXIT
+	download "${RAW_BASE}/${rev}/cli/install.sh" "${UPDATE_WORK}/install.sh"
+	bash "${UPDATE_WORK}/install.sh" --rev "${rev}"
+}
+
+repo_from_pin() {
+	local old_pin="$1" prefix dir last
+	if [[ "${old_pin}" == "unpinned" ]]; then
+		echo "${IMAGE_REPO_NODE}"
+		return 0
+	fi
+	prefix="${old_pin%%@*}"
+	dir="${prefix%/*}"
+	last="${prefix##*/}"
+	echo "${dir}/${last%%:*}"
+}
+
+cmd_update() {
+	local config_rel="${CONFIG_FILE}" target="latest"
+	local positionals=()
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--config)
+			[[ $# -ge 2 ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			config_rel="$2"
+			shift 2
+			;;
+		--config=*)
+			config_rel="${1#--config=}"
+			[[ -n "${config_rel}" ]] || {
+				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			shift
+			;;
+		--help | -h)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "${PROGRAM}: unknown argument: $1" >&2
+			exit 2
+			;;
+		*)
+			positionals+=("$1")
+			shift
+			;;
+		esac
+	done
+	if [[ ${#positionals[@]} -gt 1 ]]; then
+		echo "usage: mutation-harness update [<vX.Y.Z>|latest] [--config <path>]" >&2
+		exit 2
+	fi
+	if [[ ${#positionals[@]} -eq 1 ]]; then
+		target="${positionals[0]}"
+	fi
+	if [[ -n "${MUTATION_OFFLINE:-}" ]]; then
+		die "update needs the network — unset MUTATION_OFFLINE to update"
+	fi
+
+	local root
+	root="$(repo_root)"
+	config_rel="$(resolve_config_rel "${root}" "${config_rel}")"
+	local file="${root}/${config_rel}"
+	if [[ ! -f "${file}" ]]; then
+		die "missing ${config_rel} — run from a consumer repository"
+	fi
+	local old_pin
+	old_pin="$(read_pin "${root}" "${config_rel}" strict)"
+
+	local tag
+	if [[ "${target}" == "latest" ]]; then
+		tag="$(remote_latest_tag)"
+		if [[ -z "${tag}" ]]; then
+			die "cannot resolve latest release tag — check your network"
+		fi
+	else
+		validate_release_tag "${target}"
+		local found
+		found="$(git ls-remote --tags --refs "${SOURCE_URL}" \
+			"refs/tags/${target}" 2>/dev/null || true)"
+		if [[ -z "${found}" ]]; then
+			die "no release tag ${target} in mutation-harness — check your network"
+		fi
+		tag="${target}"
+	fi
+	validate_release_tag "${tag}"
+
+	local repo tagged
+	repo="$(repo_from_pin "${old_pin}")"
+	tagged="${repo}:${tag}"
+
+	local engine
+	engine="$(pick_engine)"
+	if ! "${engine}" pull "${tagged}" >/dev/null 2>&1; then
+		die "no published image for ${tagged}"
+	fi
+	local digests line repo_digest=""
+	digests="$("${engine}" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${tagged}" 2>/dev/null || true)"
+	while IFS= read -r line; do
+		case "${line}" in
+		"${repo}@"*)
+			repo_digest="${line}"
+			break
+			;;
+		esac
+	done <<<"${digests}"
+	if [[ -z "${repo_digest}" ]]; then
+		die "cannot resolve image digest for ${tagged}"
+	fi
+	local digest="${repo_digest##*@}"
+	if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+		die "invalid image digest '${digest}' for ${tagged}"
+	fi
+
+	local new_pin="${tagged}@${digest}"
+	write_image_pin "${file}" "${new_pin}"
+	install_launcher_at "${tag}"
+	echo "update: ${config_rel} -> ${new_pin} (working-tree change — commit it)"
+	echo "update: launcher and image ${tagged} up to date"
+}
+
+main() {
+	if [[ $# -eq 0 ]]; then
+		usage >&2
+		exit 2
+	fi
+	local verb="$1"
+	shift
+	case "${verb}" in
+	--help | -h | help)
+		usage
+		exit 0
+		;;
+	--version | version)
+		cmd_version
+		;;
+	audit | dry)
+		cmd_audit_like "${verb}" "$@"
+		;;
+	summary | baseline | validate-config)
+		cmd_config_ephemeral "${verb}" "$@"
+		;;
+	compare)
+		cmd_compare "$@"
+		;;
+	update)
+		cmd_update "$@"
+		;;
+	*)
+		echo "${PROGRAM}: unknown command: ${verb}" >&2
+		exit 2
+		;;
+	esac
+}
+
+main "$@"
