@@ -28,6 +28,7 @@ const NEW_DIGEST_HEX = "c".repeat(64);
 const IMAGE = `ghcr.io/markstanden/mutation-harness-node:v1.2.3@sha256:${DIGEST_HEX}`;
 const OLD_IMAGE = `ghcr.io/markstanden/mutation-harness-node:v1.0.0@sha256:${OLD_DIGEST_HEX}`;
 const REPO = "ghcr.io/markstanden/mutation-harness-node";
+const DOTNET_REPO = "ghcr.io/markstanden/mutation-harness-dotnet";
 const CONFIG_PATH = "tools/mutation/mutation-harness.config.json";
 
 const CONFIG = {
@@ -190,6 +191,7 @@ function makeWorkspace({
   copyFileSync(CLI, join(remoteDir, "mutation-harness"));
   for (const [name, content] of [
     ["podman", FAKE_PODMAN],
+    ["docker", FAKE_PODMAN],
     ["git", FAKE_GIT],
     ["curl", FAKE_CURL],
   ] as const) {
@@ -712,6 +714,50 @@ test("host launcher compare forwards report paths to the engine", (t) => {
   ]);
 });
 
+test("host launcher uses docker without the podman-only userns flag", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"], {
+    MUTATION_ENGINE: "docker",
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes("--userns=keep-id"), false);
+  assert.equal(runArgs.includes("--rm"), true);
+});
+
+test("host launcher unpinned dotnet config uses latest dotnet image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      dotnet: [
+        {
+          name: "Core",
+          testProjectDir: "tests/Example.Core.Tests",
+          configPath: "tools/mutation/stryker-core.json",
+        },
+      ],
+    },
+  });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${DOTNET_REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
+});
+
 test("host launcher version reports the launcher revision and image pin", (t) => {
   // Arrange
   const workspace = workspaceFor(t);
@@ -810,6 +856,57 @@ test("host launcher update accepts an explicit release tag", (t) => {
   );
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.3.0`]);
+});
+
+test("host launcher update pins an unpinned dotnet config on the dotnet image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: {
+      schemaVersion: 1,
+      dotnet: [
+        {
+          name: "Core",
+          testProjectDir: "tests/Example.Core.Tests",
+          configPath: "tools/mutation/stryker-core.json",
+        },
+      ],
+    },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "5555555555555555555555555555555555555555\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${DOTNET_REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
+});
+
+test("host launcher update fails when the image field cannot be rewritten", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: { schemaVersion: 1, image: null },
+  });
+  const env = {
+    FAKE_GIT_TAGS: "6666666666666666666666666666666666666666\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /could not write image pin/u);
+  assert.equal(workspace.readConfig().image, null);
 });
 
 test("host launcher update rejects a non-release argument before podman", (t) => {

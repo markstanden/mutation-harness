@@ -47,8 +47,9 @@ tools/mutation/
 }
 ```
 
-`image` is optional: omitting it runs the latest published default image and
-the launcher prints a notice saying so. A written pin must be digest-pinned
+`image` is optional: omitting it runs the latest published default image
+(dotnet when the config declares `dotnet` targets, node otherwise) and the
+launcher prints a notice saying so. A written pin must be digest-pinned
 (`tag@sha256:<64hex>` or `@sha256:<64hex>`); a bare tag, including `:latest`, is
 rejected — omit `image` to ride latest. `coverage`, `stryker` and `dotnet` are
 optional independently. `forceArgs` and `dryArgs` default to `["--force"]` and
