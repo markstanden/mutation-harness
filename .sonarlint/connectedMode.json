@@ -1,0 +1,6 @@
+{
+  "sonarQubeCloud": true,
+  "organizationKey": "markstanden",
+  "projectKey": "markstanden_mutation-harness",
+  "region": "EU"
+}
