@@ -9,7 +9,9 @@ product dependency graph.
 - `defined comply` is the gate verdict; never weaken a check to reach green.
 - Keep engine logic pure in `src/core/` behind injected effects. Effect adapters
   live in `src/adapters/`; CLI wiring lives in `src/cli/`.
-- Container images must run as a non-root user and publish immutable tags on a
-  main push; consumers pin an image digest.
+- Container images must run as a non-root user and publish immutable semver
+  release tags (`vMAJOR.MINOR.PATCH`) plus the mutable `:latest` alias on a
+  release tag push; consumers pin a digest. The installed host launcher lives
+  in `cli/` and owns container lifecycle; consumers commit no launcher script.
 - Do not bake repository-specific scope, exclusions, pins or baselines into the
   engine or image.

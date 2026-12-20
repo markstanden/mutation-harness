@@ -10,6 +10,8 @@ import {
 } from "./mutation-config.mts";
 
 const MINIMAL = { schemaVersion: 1 };
+const IMAGE =
+  "ghcr.io/markstanden/mutation-harness-node:v1.2.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const STRYKER = {
   cwd: ".",
   command:
@@ -34,6 +36,7 @@ test("parseMutationConfig accepts a complete mixed config", () => {
   // Arrange
   const input = {
     schemaVersion: 1,
+    image: IMAGE,
     coverage: { command: "npm run test:coverage" },
     stryker: {
       ...STRYKER,
@@ -48,6 +51,7 @@ test("parseMutationConfig accepts a complete mixed config", () => {
     kind: "ok",
     config: {
       schemaVersion: 1,
+      image: IMAGE,
       coverage: { command: "npm run test:coverage" },
       stryker: {
         ...STRYKER,
@@ -56,6 +60,24 @@ test("parseMutationConfig accepts a complete mixed config", () => {
       },
       dotnet: [DOTNET],
     },
+  });
+});
+
+test("parseMutationConfig accepts a digest-only image pin", () => {
+  // Arrange
+  const digestOnly =
+    "ghcr.io/markstanden/mutation-harness-node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  // Act
+  const result = parseMutationConfig({
+    schemaVersion: 1,
+    image: digestOnly,
+  });
+
+  // Assert
+  assert.deepEqual(result, {
+    kind: "ok",
+    config: { schemaVersion: 1, image: digestOnly },
   });
 });
 
@@ -121,6 +143,102 @@ const INVALID_CONFIG_CASES = [
     scenario: "schemaVersion 2",
     input: { schemaVersion: 2 },
     fragment: "unsupported mutation config schemaVersion: 2 (expected 1)",
+  },
+  {
+    scenario: "a non-string image pin",
+    input: { schemaVersion: 1, image: 7 },
+    fragment: "image must be a non-empty string",
+  },
+  {
+    scenario: "a blank image pin",
+    input: { schemaVersion: 1, image: "   " },
+    fragment: "image must be a non-empty string",
+  },
+  {
+    scenario: "a mutable image tag without a digest",
+    input: {
+      schemaVersion: 1,
+      image: "ghcr.io/markstanden/mutation-harness-node:v1.2.3",
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "the latest image tag without a digest",
+    input: {
+      schemaVersion: 1,
+      image: "ghcr.io/markstanden/mutation-harness-node:latest",
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "a malformed image digest",
+    input: {
+      schemaVersion: 1,
+      image: "ghcr.io/markstanden/mutation-harness-node@sha256:abc",
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "a mutable latest tag even with a digest",
+    input: {
+      schemaVersion: 1,
+      image:
+        "ghcr.io/markstanden/mutation-harness-node:latest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    },
+    fragment: "image must not use the mutable latest tag",
+  },
+  {
+    scenario: "a null image pin",
+    input: { schemaVersion: 1, image: null },
+    fragment: "image must be a non-empty string",
+  },
+  {
+    scenario: "a 63-hex digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(63)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "a 65-hex digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(65)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an uppercase digest",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"A".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an empty image reference",
+    input: {
+      schemaVersion: 1,
+      image: `@sha256:${"a".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+  },
+  {
+    scenario: "an image reference containing whitespace",
+    input: {
+      schemaVersion: 1,
+      image: `ghcr.io/markstanden/mutation-harness node@sha256:${"a".repeat(64)}`,
+    },
+    fragment:
+      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
   },
   {
     scenario: "non-object coverage",

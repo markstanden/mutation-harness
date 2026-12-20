@@ -43,6 +43,8 @@ export interface MutationConfigDotNetTarget {
 export interface MutationConfig {
   /** Schema version; only version 1 is supported. */
   readonly schemaVersion: 1;
+  /** Optional immutable image pin; omitted means the host uses latest. */
+  readonly image?: string;
   /** Optional coverage step. */
   readonly coverage?: MutationConfigCoverage;
   /** Optional StrykerJS audit. */
@@ -72,6 +74,36 @@ function isStringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) && value.every((entry) => typeof entry === "string")
   );
+}
+
+const DIGEST_PIN = /^[^@\s]+@sha256:[0-9a-f]{64}$/u;
+
+type ImageResult =
+  | { readonly kind: "ok"; readonly image?: string }
+  | { readonly kind: "error"; readonly message: string };
+
+function parseImage(value: unknown): ImageResult {
+  if (value === undefined) {
+    return { kind: "ok" };
+  }
+  if (!isNonEmptyString(value)) {
+    return { kind: "error", message: "image must be a non-empty string" };
+  }
+  if (!DIGEST_PIN.test(value)) {
+    return {
+      kind: "error",
+      message:
+        "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+    };
+  }
+  const reference = value.slice(0, value.indexOf("@"));
+  if (reference.endsWith(":latest")) {
+    return {
+      kind: "error",
+      message: "image must not use the mutable latest tag",
+    };
+  }
+  return { kind: "ok", image: value };
 }
 
 function parseCoverage(value: unknown): MutationConfigCoverage | string {
@@ -192,17 +224,22 @@ function parseOptionalDotNet(
 
 interface MutableConfig {
   schemaVersion: 1;
+  image?: string;
   coverage?: MutationConfigCoverage;
   stryker?: MutationConfigStryker;
   dotnet?: readonly MutationConfigDotNetTarget[];
 }
 
 function buildConfig(
+  image: string | undefined,
   coverage: MutationConfigCoverage | undefined,
   stryker: MutationConfigStryker | undefined,
   dotnet: readonly MutationConfigDotNetTarget[] | undefined,
 ): MutationConfig {
   const config: MutableConfig = { schemaVersion: 1 };
+  if (image !== undefined) {
+    config.image = image;
+  }
   if (coverage !== undefined) {
     config.coverage = coverage;
   }
@@ -239,6 +276,10 @@ export function parseMutationConfig(input: unknown): MutationConfigResult {
   if (versionError !== null) {
     return error(versionError);
   }
+  const image = parseImage(input.image);
+  if (image.kind === "error") {
+    return error(image.message);
+  }
   const coverage = parseOptionalCoverage(input.coverage);
   if (typeof coverage === "string") {
     return error(coverage);
@@ -253,7 +294,7 @@ export function parseMutationConfig(input: unknown): MutationConfigResult {
   }
   return {
     kind: "ok",
-    config: buildConfig(coverage, stryker, dotnet),
+    config: buildConfig(image.image, coverage, stryker, dotnet),
   };
 }
 

@@ -23,7 +23,8 @@ import {
 } from "../core/mutation-config.mts";
 
 /** Default consumer config path from the repository root. */
-export const DEFAULT_CONFIG_PATH = "tools/mutation/mutation.config.json";
+export const DEFAULT_CONFIG_PATH =
+  "tools/mutation/mutation-harness.config.json";
 
 /** Injected capabilities for the CLI. */
 export interface CliPorts {

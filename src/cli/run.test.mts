@@ -50,7 +50,7 @@ interface Call {
 function fakePorts({
   cwd = "/repo",
   files = {
-    "/repo/tools/mutation/mutation.config.json": CONFIG_JSON,
+    "/repo/tools/mutation/mutation-harness.config.json": CONFIG_JSON,
     "/repo/tools/mutation/custom.json": CONFIG_JSON,
     "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     "/repo/.mutation-testing/report.json": REPORT,
@@ -295,7 +295,7 @@ test("runCli rejects a missing config file", () => {
   assert.equal(status, 2);
   assert.equal(
     fake.stderr.join(""),
-    "Missing mutation config /repo/tools/mutation/mutation.config.json\n",
+    "Missing mutation config /repo/tools/mutation/mutation-harness.config.json\n",
   );
 });
 
@@ -318,7 +318,7 @@ test("runCli rejects malformed config JSON", () => {
   // Arrange
   const fake = fakePorts({
     files: {
-      "/repo/tools/mutation/mutation.config.json": "{not json",
+      "/repo/tools/mutation/mutation-harness.config.json": "{not json",
     },
   });
 
@@ -334,7 +334,7 @@ test("runCli rejects an invalid config schema before audit effects", () => {
   // Arrange
   const fake = fakePorts({
     files: {
-      "/repo/tools/mutation/mutation.config.json": JSON.stringify({
+      "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify({
         schemaVersion: 2,
       }),
     },
@@ -480,7 +480,7 @@ test("runCli summary failure reports through stderr", () => {
   // Arrange
   const fake = fakePorts({
     files: {
-      "/repo/tools/mutation/mutation.config.json": CONFIG_JSON,
+      "/repo/tools/mutation/mutation-harness.config.json": CONFIG_JSON,
       "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     },
   });
