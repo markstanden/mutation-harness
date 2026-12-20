@@ -102,7 +102,7 @@ podman run --rm mutation-harness-node:local --help
 ```
 
 A main push publishes immutable 12-character-SHA tags through
-`.github/workflows/publish.yml`, using GitHub Actions pinned to full commit
+`.github/workflows/mutation-harness--publish.yml`, using GitHub Actions pinned to full commit
 SHAs and `contents: read` / `packages: write` permissions. The job exposes the
 `node_digest` and `dotnet_digest` step outputs.
 
