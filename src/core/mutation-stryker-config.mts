@@ -1,14 +1,7 @@
 // core/mutation-stryker-config.mts — engine-owned StrykerJS and Stryker.NET
-// config generation from the consumer's schema v2 config data.
+// config generation and per-setup artefact paths for schema v3 configs.
 
 import type { MutationConfigStryker } from "./mutation-config.mts";
-
-/** Fixed repo-relative StrykerJS JSON report path. */
-export const STRYKER_REPORT_PATH = ".mutation-testing/report.json";
-
-/** Fixed repo-relative generated StrykerJS config module path. */
-export const STRYKER_GENERATED_CONFIG_PATH =
-  ".mutation-testing/stryker.config.mjs";
 
 /** Absolute StrykerJS CLI entry point installed in the harness images. */
 export const STRYKER_CORE_SCRIPT =
@@ -30,6 +23,62 @@ export const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
   ".git/**",
   "**/node_modules/**",
 ];
+
+/**
+ * Repo-relative artefact directory for one setup. Default keeps the historic
+ * `.mutation-testing/` layout; named setups are isolated under
+ * `.mutation-testing/<setup>/`.
+ *
+ * @param setup Selected setup name.
+ * @returns Repo-relative artefact directory.
+ */
+export function setupArtefactDir(setup: string): string {
+  return setup === "default"
+    ? ".mutation-testing"
+    : `.mutation-testing/${setup}`;
+}
+
+/** Repo-relative StrykerJS JSON report path for one setup. */
+export function setupReportPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/report.json`;
+}
+
+/** Repo-relative copied lcov path for one setup. */
+export function setupLcovPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/lcov.info`;
+}
+
+/** Repo-relative StrykerJS run log path for one setup. */
+export function setupRunLogPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/run.log`;
+}
+
+/** Repo-relative summary output directory for one setup. */
+export function setupSummaryDir(setup: string): string {
+  return `${setupArtefactDir(setup)}/summary`;
+}
+
+/** Repo-relative incremental cache path for one setup. */
+export function setupIncrementalPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/incremental.json`;
+}
+
+/** Repo-relative Stryker sandbox directory for one setup. */
+export function setupSandboxPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/sandbox`;
+}
+
+/** Repo-relative generated StrykerJS config path for one setup. */
+export function setupStrykerConfigPath(setup: string): string {
+  return `${setupArtefactDir(setup)}/stryker.config.mjs`;
+}
+
+/** Repo-relative baseline path: committed only for default, isolated otherwise. */
+export function setupBaselinePath(setup: string): string {
+  return setup === "default"
+    ? "tools/mutation/BASELINE.md"
+    : `${setupArtefactDir(setup)}/BASELINE.md`;
+}
 
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -84,6 +133,8 @@ export function selectTestFiles(
 export interface StrykerJsConfigContext {
   /** Repository root path. */
   readonly root: string;
+  /** Selected setup name (artefact namespace). */
+  readonly setup: string;
   /** Resolved audit concurrency. */
   readonly concurrency: number;
   /** Tap test files selected from git; ignored for Vitest. */
@@ -157,12 +208,15 @@ export function buildStrykerJsConfig(
     incremental: withDefault(stryker.incremental, false),
     incrementalFile: absoluteRepoPath(
       context.root,
-      ".mutation-testing/incremental.json",
+      setupIncrementalPath(context.setup),
     ),
     jsonReporter: {
-      fileName: absoluteRepoPath(context.root, STRYKER_REPORT_PATH),
+      fileName: absoluteRepoPath(context.root, setupReportPath(context.setup)),
     },
-    tempDirName: absoluteRepoPath(context.root, ".mutation-testing/sandbox"),
+    tempDirName: absoluteRepoPath(
+      context.root,
+      setupSandboxPath(context.setup),
+    ),
     ignorePatterns: ignorePatternsFor(stryker),
   };
 }
@@ -178,13 +232,25 @@ export function renderStrykerJsConfigModule(config: unknown): string {
 }
 
 /**
- * Repo-relative generated Stryker.NET config path for a target name.
+ * Repo-relative generated Stryker.NET config path for a setup and target.
  *
- * @param name The target name.
- * @returns Repo-relative path under `.mutation-testing/`.
+ * @param setup Selected setup name.
+ * @param name The .NET target name.
+ * @returns Repo-relative path under the setup's isolated artefact dir.
  */
-export function dotNetConfigPath(name: string): string {
-  return `.mutation-testing/stryker-${name.toLowerCase()}.json`;
+export function dotNetConfigPath(setup: string, name: string): string {
+  return `${setupArtefactDir(setup)}/stryker-${name.toLowerCase()}.json`;
+}
+
+/**
+ * Repo-relative Stryker.NET JSON report path for a setup and target.
+ *
+ * @param setup Selected setup name.
+ * @param name The .NET target name.
+ * @returns Repo-relative report path under the setup's artefact dir.
+ */
+export function dotNetReportPath(setup: string, name: string): string {
+  return `${setupArtefactDir(setup)}/${name.toLowerCase()}/reports/mutation-report.json`;
 }
 
 /**

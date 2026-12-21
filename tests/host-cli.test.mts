@@ -1532,3 +1532,82 @@ test("host launcher update refuses offline", (t) => {
   assert.match(result.stderr, /update needs the network/u);
   assert.equal(result.calls.length, 0);
 });
+
+test("host launcher audit forwards --setup and force to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--setup", "trial", "--force"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-6), [
+    "audit",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+    "--force",
+  ]);
+});
+
+test("host launcher dry forwards --setup=<name> to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["dry", "--setup=trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-5), [
+    "dry",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+  ]);
+});
+
+test("host launcher summary forwards --setup to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["summary", "--setup=trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-5), [
+    "summary",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+  ]);
+});
+
+// Why not use property here: four fixed argument-shape rejection cases, not a generated input domain.
+for (const args of [
+  ["audit", "--setup"],
+  ["audit", "--setup="],
+  ["summary", "--setup"],
+  ["summary", "--setup="],
+]) {
+  test(`host launcher ${args[0]} rejects ${args[1]} without a name`, (t) => {
+    // Arrange
+    const workspace = workspaceFor(t);
+
+    // Act
+    const result = workspace.run(args);
+
+    // Assert
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--setup requires a name/u);
+    assert.equal(result.calls.length, 0);
+  });
+}

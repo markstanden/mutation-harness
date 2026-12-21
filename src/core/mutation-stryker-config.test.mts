@@ -9,9 +9,19 @@ import {
   buildStrykerJsConfig,
   compareCodeUnits,
   dotNetConfigPath,
+  dotNetReportPath,
   renderDotNetConfig,
   renderStrykerJsConfigModule,
   selectTestFiles,
+  setupArtefactDir,
+  setupBaselinePath,
+  setupIncrementalPath,
+  setupLcovPath,
+  setupReportPath,
+  setupRunLogPath,
+  setupSandboxPath,
+  setupStrykerConfigPath,
+  setupSummaryDir,
 } from "./mutation-stryker-config.mts";
 
 const TAP_STRYKER: MutationConfigStryker = {
@@ -58,6 +68,7 @@ test("buildStrykerJsConfig builds the tap defaults with absolute engine artefact
   // Act
   const config = buildStrykerJsConfig(TAP_STRYKER, {
     root: "/repo",
+    setup: "default",
     concurrency: 8,
     testFiles: ["tests/a.test.ts"],
   });
@@ -102,6 +113,7 @@ test("buildStrykerJsConfig builds a vitest config with explicit overrides and me
   // Act
   const config = buildStrykerJsConfig(stryker, {
     root: "/repo/",
+    setup: "default",
     concurrency: 4,
     testFiles: [],
   });
@@ -142,6 +154,7 @@ test("buildStrykerJsConfig keeps an explicit null threshold break and partial nu
   // Act
   const config = buildStrykerJsConfig(stryker, {
     root: "/",
+    setup: "default",
     concurrency: 2,
     testFiles: [],
   });
@@ -167,7 +180,10 @@ test("renderStrykerJsConfigModule renders one generated ESM default export", () 
 
 test("dotNetConfigPath places a lowercased target config under the artefact directory", () => {
   // Act & Assert
-  assert.equal(dotNetConfigPath("Core"), ".mutation-testing/stryker-core.json");
+  assert.equal(
+    dotNetConfigPath("default", "Core"),
+    ".mutation-testing/stryker-core.json",
+  );
 });
 
 test("renderDotNetConfig renders pretty JSON with a trailing newline", () => {
@@ -180,5 +196,52 @@ test("renderDotNetConfig renders pretty JSON with a trailing newline", () => {
   assert.equal(
     text,
     '{\n  "stryker-config": {\n    "project": "Core.csproj"\n  }\n}\n',
+  );
+});
+
+test("setup artefact paths keep the default layout and isolate named setups", () => {
+  // Act
+  const paths = {
+    defaultDir: setupArtefactDir("default"),
+    namedDir: setupArtefactDir("trial"),
+    defaultReport: setupReportPath("default"),
+    namedReport: setupReportPath("trial"),
+    defaultLcov: setupLcovPath("default"),
+    namedRunLog: setupRunLogPath("trial"),
+    namedSummary: setupSummaryDir("trial"),
+    namedIncremental: setupIncrementalPath("trial"),
+    namedSandbox: setupSandboxPath("trial"),
+    namedConfig: setupStrykerConfigPath("trial"),
+    defaultBaseline: setupBaselinePath("default"),
+    namedBaseline: setupBaselinePath("trial"),
+    defaultDotNetReport: dotNetReportPath("default", "Core"),
+    namedDotNetReport: dotNetReportPath("trial", "Core"),
+  };
+
+  // Assert
+  assert.deepEqual(paths, {
+    defaultDir: ".mutation-testing",
+    namedDir: ".mutation-testing/trial",
+    defaultReport: ".mutation-testing/report.json",
+    namedReport: ".mutation-testing/trial/report.json",
+    defaultLcov: ".mutation-testing/lcov.info",
+    namedRunLog: ".mutation-testing/trial/run.log",
+    namedSummary: ".mutation-testing/trial/summary",
+    namedIncremental: ".mutation-testing/trial/incremental.json",
+    namedSandbox: ".mutation-testing/trial/sandbox",
+    namedConfig: ".mutation-testing/trial/stryker.config.mjs",
+    defaultBaseline: "tools/mutation/BASELINE.md",
+    namedBaseline: ".mutation-testing/trial/BASELINE.md",
+    defaultDotNetReport: ".mutation-testing/core/reports/mutation-report.json",
+    namedDotNetReport:
+      ".mutation-testing/trial/core/reports/mutation-report.json",
+  });
+});
+
+test("dotNetConfigPath isolates a named setup config", () => {
+  // Act & Assert
+  assert.equal(
+    dotNetConfigPath("trial", "Core"),
+    ".mutation-testing/trial/stryker-core.json",
   );
 });

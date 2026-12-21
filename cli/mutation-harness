@@ -35,11 +35,11 @@ UPDATE_WORK=""
 
 usage() {
 	cat <<'EOF'
-usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
-       mutation-harness dry [--foreground|-f] [--config <path>]
-       mutation-harness summary [--config <path>]
-       mutation-harness baseline [--config <path>]
-       mutation-harness validate-config [--config <path>]
+usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>] [--setup <name>]
+       mutation-harness dry [--foreground|-f] [--config <path>] [--setup <name>]
+       mutation-harness summary [--config <path>] [--setup <name>]
+       mutation-harness baseline [--config <path>] [--setup <name>]
+       mutation-harness validate-config [--config <path>] [--setup <name>]
        mutation-harness compare <before> <after> [out-dir]
        mutation-harness version | --version
        mutation-harness update [<vX.Y.Z>|latest] [--config <path>]
@@ -47,6 +47,7 @@ usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
   --foreground, -f  run attached and remove the containing container on exit
   --force           forward --force to StrykerJS
   --config          consumer config path (default tools/mutation/mutation-harness.config.json)
+  --setup           named setup to run (default: default)
   --help, -h        print this message
 
 An omitted image pin in the config uses the latest published image and says so.
@@ -292,7 +293,7 @@ host_ids() {
 cmd_audit_like() {
 	local verb="$1"
 	shift
-	local foreground=0 force=0 config_rel="${CONFIG_FILE}"
+	local foreground=0 force=0 config_rel="${CONFIG_FILE}" setup=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--foreground | -f)
@@ -315,6 +316,22 @@ cmd_audit_like() {
 			config_rel="${1#--config=}"
 			[[ -n "${config_rel}" ]] || {
 				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			shift
+			;;
+		--setup)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			setup="$2"
+			shift 2
+			;;
+		--setup=*)
+			setup="${1#--setup=}"
+			[[ -n "${setup}" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
 				exit 2
 			}
 			shift
@@ -376,11 +393,17 @@ cmd_audit_like() {
 	)
 	if [[ "${verb}" == "audit" ]]; then
 		args+=(audit --config "${config_rel}")
+		if [[ -n "${setup}" ]]; then
+			args+=(--setup "${setup}")
+		fi
 		if [[ "${force}" -eq 1 ]]; then
 			args+=(--force)
 		fi
 	else
 		args+=(dry --config "${config_rel}")
+		if [[ -n "${setup}" ]]; then
+			args+=(--setup "${setup}")
+		fi
 	fi
 
 	if [[ "${foreground}" -eq 1 ]]; then
@@ -421,7 +444,7 @@ run_ephemeral() {
 cmd_config_ephemeral() {
 	local verb="$1"
 	shift
-	local config_rel="${CONFIG_FILE}"
+	local config_rel="${CONFIG_FILE}" setup=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--config)
@@ -436,6 +459,22 @@ cmd_config_ephemeral() {
 			config_rel="${1#--config=}"
 			[[ -n "${config_rel}" ]] || {
 				echo "${PROGRAM}: --config requires a path" >&2
+				exit 2
+			}
+			shift
+			;;
+		--setup)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			setup="$2"
+			shift 2
+			;;
+		--setup=*)
+			setup="${1#--setup=}"
+			[[ -n "${setup}" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
 				exit 2
 			}
 			shift
@@ -457,8 +496,12 @@ cmd_config_ephemeral() {
 	local engine
 	engine="$(pick_engine)"
 	require_image "${engine}" "${IMAGE}"
+	local -a setup_args=()
+	if [[ -n "${setup}" ]]; then
+		setup_args=(--setup "${setup}")
+	fi
 	run_ephemeral "${root}" "${engine}" "${IMAGE}" "${verb}" \
-		--config "${config_rel}"
+		--config "${config_rel}" "${setup_args[@]}"
 }
 
 cmd_compare() {

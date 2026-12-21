@@ -15,13 +15,17 @@ import type {
 import { cliUsage, runCli, type CliPorts } from "./run.mts";
 
 const CONFIG_JSON = JSON.stringify({
-  schemaVersion: 2,
+  schemaVersion: 3,
   coverage: { command: "npm run test:coverage" },
-  stryker: {
-    cwd: ".",
-    runner: "tap",
-    testGlobs: ["tests/**/*.test.ts"],
-    mutate: ["src/**/*.ts"],
+  setups: {
+    default: {
+      stryker: {
+        cwd: ".",
+        runner: "tap",
+        testGlobs: ["tests/**/*.test.ts"],
+        mutate: ["src/**/*.ts"],
+      },
+    },
   },
 });
 
@@ -348,7 +352,7 @@ test("runCli rejects an invalid config schema before audit effects", () => {
   assert.equal(fake.calls.length, 0);
   assert.equal(
     fake.stderr.join(""),
-    "unsupported mutation config schemaVersion: 1 (expected 2)\n",
+    "unsupported mutation config schemaVersion: 1 (expected 3)\n",
   );
 });
 
@@ -358,12 +362,16 @@ test("runCli validate-config reports a missing repo reference", () => {
     files: {
       "/repo": "",
       "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify({
-        schemaVersion: 2,
-        stryker: {
-          cwd: "missing",
-          runner: "tap",
-          testGlobs: ["tests/**/*.test.ts"],
-          mutate: ["src/**/*.ts"],
+        schemaVersion: 3,
+        setups: {
+          default: {
+            stryker: {
+              cwd: "missing",
+              runner: "tap",
+              testGlobs: ["tests/**/*.test.ts"],
+              mutate: ["src/**/*.ts"],
+            },
+          },
         },
       }),
     },
@@ -585,4 +593,160 @@ test("runCli compare rejects extra positional arguments", () => {
   // Assert
   assert.equal(status, 2);
   assert.match(fake.stderr.join(""), /^usage: compare /u);
+});
+
+const MULTI_CONFIG_JSON = JSON.stringify({
+  schemaVersion: 3,
+  coverage: { command: "npm run test:coverage" },
+  setups: {
+    default: {
+      stryker: {
+        cwd: ".",
+        runner: "tap",
+        testGlobs: ["tests/**/*.test.ts"],
+        mutate: ["src/**/*.ts"],
+      },
+    },
+    trial: {
+      extends: "default",
+      stryker: { timeoutFactor: 0 },
+    },
+  },
+});
+
+test("runCli audit --setup trial runs the selected setup in its own artefact dir", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json": MULTI_CONFIG_JSON,
+      "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      "/repo/.mutation-testing/trial/report.json": REPORT,
+    },
+  });
+
+  // Act
+  const status = runCli(["audit", "--setup", "trial"], fake.ports);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/trial/stryker.config.mjs"),
+    true,
+  );
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/trial/BASELINE.md"),
+    true,
+  );
+  assert.equal(fake.writes.has("/repo/tools/mutation/BASELINE.md"), false);
+});
+
+test("runCli validate-config rejects a bad named setup reference with setup prefix", () => {
+  // Arrange
+  const config = JSON.parse(MULTI_CONFIG_JSON) as {
+    setups: { trial: { stryker: { cwd: string } } };
+  };
+  config.setups.trial.stryker.cwd = "missing";
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json":
+        JSON.stringify(config),
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(
+    fake.stderr.join(""),
+    "setup trial: missing stryker.cwd path missing\n",
+  );
+});
+
+test("runCli rejects an unknown --setup name", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json": MULTI_CONFIG_JSON,
+    },
+  });
+
+  // Act
+  const status = runCli(["summary", "--setup", "missing"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "unknown mutation setup: missing\n");
+});
+
+for (const args of [["--setup"], ["--setup="]]) {
+  test(`runCli rejects ${args[0]} without a name`, () => {
+    // Arrange
+    const fake = fakePorts();
+
+    // Act
+    const status = runCli(["validate-config", ...args], fake.ports);
+
+    // Assert
+    assert.equal(status, 2);
+    assert.equal(fake.stderr.join(""), "--setup requires a name\n");
+  });
+}
+
+test("runCli validate-config --setup default reports the setup reference error", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify({
+        schemaVersion: 3,
+        setups: {
+          default: {
+            stryker: {
+              cwd: "missing",
+              runner: "tap",
+              testGlobs: ["tests/**/*.test.ts"],
+              mutate: ["src/**/*.ts"],
+            },
+          },
+        },
+      }),
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config", "--setup", "default"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "missing stryker.cwd path missing\n");
+});
+
+test("runCli validate-config --setup trial prefixes the named setup reference error", () => {
+  // Arrange
+  const config = JSON.parse(MULTI_CONFIG_JSON) as {
+    setups: { trial: { stryker: { cwd: string } } };
+  };
+  config.setups.trial.stryker.cwd = "missing";
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json":
+        JSON.stringify(config),
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config", "--setup=trial"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(
+    fake.stderr.join(""),
+    "setup trial: missing stryker.cwd path missing\n",
+  );
 });

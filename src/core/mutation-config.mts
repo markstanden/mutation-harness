@@ -1,8 +1,9 @@
-// core/mutation-config.mts — schema v2 validation for consumer mutation configs.
+// core/mutation-config.mts — schema v3 validation for consumer mutation configs.
 //
-// Consumers own config data only: scope, exclusions, runner choice, pins,
-// coverage command, image pin and .NET targets. The harness owns Stryker
-// config generation, validation and orchestration.
+// Consumers own config data only: named setups (default plus trials), scope,
+// exclusions, runner choice, pins, coverage command, image pin and .NET
+// targets. The harness owns Stryker config generation, validation and
+// orchestration.
 
 /** Coverage step configuration: one shell command from the repo root. */
 export interface MutationConfigCoverage {
@@ -58,13 +59,37 @@ export interface MutationConfigDotNetTarget {
   readonly strykerConfig: Readonly<Record<string, unknown>>;
 }
 
-/** Validated consumer mutation configuration. */
-export interface MutationConfig {
-  /** Schema version; only version 2 is supported. */
-  readonly schemaVersion: 2;
+/** One named mutation setup. */
+export interface MutationSetup {
+  /** Named setup explicitly inherits the default setup when set. */
+  readonly extends?: "default";
+  /** Optional StrykerJS audit for this setup. */
+  readonly stryker?: MutationConfigStryker;
+  /** Optional Stryker.NET targets in audit order. */
+  readonly dotnet?: readonly MutationConfigDotNetTarget[];
+}
+
+/** Validated consumer configuration file with all named setups resolved. */
+export interface MutationHarnessConfig {
+  /** Schema version; only version 3 is supported. */
+  readonly schemaVersion: 3;
   /** Optional immutable image pin; omitted means the host uses latest. */
   readonly image?: string;
-  /** Optional coverage step. */
+  /** Optional shared coverage step. */
+  readonly coverage?: MutationConfigCoverage;
+  /** Named setups; `default` is required. */
+  readonly setups: Readonly<Record<string, MutationSetup>>;
+}
+
+/** Resolved configuration for one selected named setup. */
+export interface MutationConfig {
+  /** Schema version; only version 3 is supported. */
+  readonly schemaVersion: 3;
+  /** Selected setup name. */
+  readonly setup: string;
+  /** Optional immutable image pin; omitted means the host uses latest. */
+  readonly image?: string;
+  /** Optional shared coverage step. */
   readonly coverage?: MutationConfigCoverage;
   /** Optional StrykerJS audit. */
   readonly stryker?: MutationConfigStryker;
@@ -72,12 +97,17 @@ export interface MutationConfig {
   readonly dotnet?: readonly MutationConfigDotNetTarget[];
 }
 
-/** Parsed configuration or a stable validation error. */
+/** Parsed configuration file or a stable validation error. */
+export type MutationHarnessConfigResult =
+  | { readonly kind: "ok"; readonly config: MutationHarnessConfig }
+  | { readonly kind: "error"; readonly message: string };
+
+/** Selected setup configuration or a stable error. */
 export type MutationConfigResult =
   | { readonly kind: "ok"; readonly config: MutationConfig }
   | { readonly kind: "error"; readonly message: string };
 
-function error(message: string): MutationConfigResult {
+function error(message: string): MutationHarnessConfigResult {
   return { kind: "error", message };
 }
 
@@ -392,10 +422,9 @@ function assembleStryker(
   };
 }
 
-function parseStryker(value: unknown): MutationConfigStryker | string {
-  if (!isRecord(value)) {
-    return "stryker must be an object";
-  }
+function parseStryker(
+  value: Record<string, unknown>,
+): MutationConfigStryker | string {
   if (!isNonEmptyString(value.cwd)) {
     return "stryker.cwd must be a non-empty string";
   }
@@ -458,73 +487,133 @@ function parseDotNet(
   return targets;
 }
 
-function parseOptionalCoverage(
-  value: unknown,
-): MutationConfigCoverage | undefined | string {
-  return value === undefined ? undefined : parseCoverage(value);
+const SETUP_NAME = /^[a-z][a-z0-9-]*$/u;
+
+type RawSetups = Readonly<Record<string, Record<string, unknown>>>;
+
+function validateSetupOptions(
+  name: string,
+  raw: Record<string, unknown>,
+): string | null {
+  if (name === "default" && raw.extends !== undefined) {
+    return "setups.default must not declare extends";
+  }
+  if (
+    name !== "default" &&
+    raw.extends !== undefined &&
+    raw.extends !== "default"
+  ) {
+    return `setups.${name}.extends must be "default"`;
+  }
+  if (raw.stryker !== undefined && !isRecord(raw.stryker)) {
+    return `setups.${name}.stryker must be an object`;
+  }
+  return null;
 }
 
-function parseOptionalStryker(
-  value: unknown,
-): MutationConfigStryker | undefined | string {
-  return value === undefined ? undefined : parseStryker(value);
+function validateSetupEntry(name: string, raw: unknown): string | null {
+  if (!SETUP_NAME.test(name)) {
+    return `invalid setup name: ${name}`;
+  }
+  if (!isRecord(raw)) {
+    return `setups.${name} must be an object`;
+  }
+  return validateSetupOptions(name, raw);
 }
 
-function parseOptionalDotNet(
-  value: unknown,
-): readonly MutationConfigDotNetTarget[] | undefined | string {
-  return value === undefined ? undefined : parseDotNet(value);
+function validateSetupMap(value: unknown): RawSetups | string {
+  if (!isRecord(value)) {
+    return "setups must be an object";
+  }
+  if (!Object.hasOwn(value, "default")) {
+    return "setups must include default";
+  }
+  const setups: Record<string, Record<string, unknown>> = {};
+  for (const [name, raw] of Object.entries(value)) {
+    const entryError = validateSetupEntry(name, raw);
+    if (entryError !== null) {
+      return entryError;
+    }
+    setups[name] = raw as Record<string, unknown>;
+  }
+  return setups;
 }
 
-interface ConfigSections {
-  readonly image?: string;
-  readonly coverage?: MutationConfigCoverage;
-  readonly stryker?: MutationConfigStryker;
-  readonly dotnet?: readonly MutationConfigDotNetTarget[];
-}
-
-function buildSections(
-  image: string | undefined,
-  coverage: MutationConfigCoverage | undefined,
-  stryker: MutationConfigStryker | undefined,
-  dotnet: readonly MutationConfigDotNetTarget[] | undefined,
-): ConfigSections {
+function mergedSetupRaw(
+  name: string,
+  raw: Record<string, unknown>,
+  defaultRaw: Record<string, unknown>,
+): Record<string, unknown> {
+  if (name === "default" || raw.extends === undefined) {
+    return raw;
+  }
+  const defaultStryker = isRecord(defaultRaw.stryker) ? defaultRaw.stryker : {};
+  const overrideStryker = isRecord(raw.stryker) ? raw.stryker : {};
+  const stryker =
+    defaultRaw.stryker !== undefined || raw.stryker !== undefined
+      ? { ...defaultStryker, ...overrideStryker }
+      : undefined;
+  const dotnet = raw.dotnet !== undefined ? raw.dotnet : defaultRaw.dotnet;
   return {
-    ...(image === undefined ? {} : { image }),
-    ...(coverage === undefined ? {} : { coverage }),
     ...(stryker === undefined ? {} : { stryker }),
     ...(dotnet === undefined ? {} : { dotnet }),
   };
 }
 
-function parseConfigSections(
-  input: Record<string, unknown>,
-): ConfigSections | string {
-  const image = parseImage(input.image);
-  if (image.kind === "error") {
-    return image.message;
+function parseSetupValue(
+  name: string,
+  raw: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): MutationSetup | string {
+  let stryker: MutationConfigStryker | undefined;
+  if (merged.stryker !== undefined) {
+    const parsed = parseStryker(merged.stryker as Record<string, unknown>);
+    if (typeof parsed === "string") {
+      return `setups.${name}: ${parsed}`;
+    }
+    stryker = parsed;
   }
-  const coverage = parseOptionalCoverage(input.coverage);
-  if (typeof coverage === "string") {
-    return coverage;
+  let dotnet: readonly MutationConfigDotNetTarget[] | undefined;
+  if (merged.dotnet !== undefined) {
+    const parsed = parseDotNet(merged.dotnet);
+    if (typeof parsed === "string") {
+      return `setups.${name}: ${parsed}`;
+    }
+    dotnet = parsed;
   }
-  const stryker = parseOptionalStryker(input.stryker);
-  if (typeof stryker === "string") {
-    return stryker;
+  return {
+    ...(raw.extends === undefined ? {} : { extends: "default" as const }),
+    ...(stryker === undefined ? {} : { stryker }),
+    ...(dotnet === undefined ? {} : { dotnet }),
+  };
+}
+
+function parseSetups(
+  value: unknown,
+): Readonly<Record<string, MutationSetup>> | string {
+  const rawSetups = validateSetupMap(value);
+  if (typeof rawSetups === "string") {
+    return rawSetups;
   }
-  const dotnet = parseOptionalDotNet(input.dotnet);
-  if (typeof dotnet === "string") {
-    return dotnet;
+  const defaultRaw = rawSetups.default as Record<string, unknown>;
+  const setups: Record<string, MutationSetup> = {};
+  for (const [name, raw] of Object.entries(rawSetups)) {
+    const merged = mergedSetupRaw(name, raw, defaultRaw);
+    const parsed = parseSetupValue(name, raw, merged);
+    if (typeof parsed === "string") {
+      return parsed;
+    }
+    setups[name] = parsed;
   }
-  return buildSections(image.image, coverage, stryker, dotnet);
+  return setups;
 }
 
 function checkSchemaVersion(input: Record<string, unknown>): string | null {
   if (!("schemaVersion" in input)) {
-    return "mutation config requires schemaVersion: 2";
+    return "mutation config requires schemaVersion: 3";
   }
-  if (input.schemaVersion !== 2) {
-    return `unsupported mutation config schemaVersion: ${String(input.schemaVersion)} (expected 2)`;
+  if (input.schemaVersion !== 3) {
+    return `unsupported mutation config schemaVersion: ${String(input.schemaVersion)} (expected 3)`;
   }
   return null;
 }
@@ -535,7 +624,9 @@ function checkSchemaVersion(input: Record<string, unknown>): string | null {
  * @param input The parsed JSON value.
  * @returns The validated config or a stable validation error.
  */
-export function parseMutationConfig(input: unknown): MutationConfigResult {
+export function parseMutationConfig(
+  input: unknown,
+): MutationHarnessConfigResult {
   if (!isRecord(input)) {
     return error("mutation config must be an object");
   }
@@ -543,11 +634,59 @@ export function parseMutationConfig(input: unknown): MutationConfigResult {
   if (versionError !== null) {
     return error(versionError);
   }
-  const sections = parseConfigSections(input);
-  if (typeof sections === "string") {
-    return error(sections);
+  const image = parseImage(input.image);
+  if (image.kind === "error") {
+    return error(image.message);
   }
-  return { kind: "ok", config: { schemaVersion: 2, ...sections } };
+  let coverage: MutationConfigCoverage | undefined;
+  if (input.coverage !== undefined) {
+    const parsedCoverage = parseCoverage(input.coverage);
+    if (typeof parsedCoverage === "string") {
+      return error(parsedCoverage);
+    }
+    coverage = parsedCoverage;
+  }
+  const setups = parseSetups(input.setups);
+  if (typeof setups === "string") {
+    return error(setups);
+  }
+  return {
+    kind: "ok",
+    config: {
+      schemaVersion: 3,
+      ...(image.image === undefined ? {} : { image: image.image }),
+      ...(coverage === undefined ? {} : { coverage }),
+      setups,
+    },
+  };
+}
+
+/**
+ * Resolve one named setup from a validated configuration file.
+ *
+ * @param config The validated configuration file.
+ * @param name Setup name; defaults to `default`.
+ * @returns The resolved setup configuration or an unknown-setup error.
+ */
+export function selectMutationSetup(
+  config: MutationHarnessConfig,
+  name = "default",
+): MutationConfigResult {
+  const setup = config.setups[name];
+  if (setup === undefined) {
+    return { kind: "error", message: `unknown mutation setup: ${name}` };
+  }
+  return {
+    kind: "ok",
+    config: {
+      schemaVersion: 3,
+      setup: name,
+      ...(config.image === undefined ? {} : { image: config.image }),
+      ...(config.coverage === undefined ? {} : { coverage: config.coverage }),
+      ...(setup.stryker === undefined ? {} : { stryker: setup.stryker }),
+      ...(setup.dotnet === undefined ? {} : { dotnet: setup.dotnet }),
+    },
+  };
 }
 
 /**
@@ -556,7 +695,9 @@ export function parseMutationConfig(input: unknown): MutationConfigResult {
  * @param text The config file's text.
  * @returns The validated config or a stable JSON/validation error.
  */
-export function parseMutationConfigText(text: string): MutationConfigResult {
+export function parseMutationConfigText(
+  text: string,
+): MutationHarnessConfigResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
