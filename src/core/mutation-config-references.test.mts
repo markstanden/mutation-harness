@@ -12,7 +12,8 @@ import {
 } from "./mutation-config-references.mts";
 
 const CONFIG: MutationConfig = {
-  schemaVersion: 2,
+  schemaVersion: 3,
+  setup: "default",
   coverage: { command: "npm run test:coverage" },
   stryker: {
     cwd: "frontend",
@@ -63,7 +64,10 @@ function fakeIo({
 test("validateMutationConfigReferences accepts a minimal config with no references", () => {
   // Act & Assert
   assert.equal(
-    validateMutationConfigReferences({ schemaVersion: 2 }, fakeIo()),
+    validateMutationConfigReferences(
+      { schemaVersion: 3, setup: "default" },
+      fakeIo(),
+    ),
     null,
   );
 });
@@ -95,7 +99,8 @@ for (const cwd of UNSAFE_CWD) {
   test(`validateMutationConfigReferences rejects cwd ${JSON.stringify(cwd)} outside the repository`, () => {
     // Arrange
     const config: MutationConfig = {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      setup: "default",
       stryker: {
         cwd,
         runner: "tap",
@@ -115,7 +120,8 @@ for (const cwd of UNSAFE_CWD) {
 test("validateMutationConfigReferences reports a missing stryker cwd path", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: "missing",
       runner: "tap",
@@ -134,7 +140,8 @@ test("validateMutationConfigReferences reports a missing stryker cwd path", () =
 test("validateMutationConfigReferences rejects a vitest config path outside the repository", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: ".",
       runner: "vitest",
@@ -156,7 +163,8 @@ test("validateMutationConfigReferences rejects a vitest config path outside the 
 test("validateMutationConfigReferences reports a missing vitest config file", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: ".",
       runner: "vitest",
@@ -175,7 +183,8 @@ test("validateMutationConfigReferences reports a missing vitest config file", ()
 test("validateMutationConfigReferences rejects a dotnet testProjectDir outside the repository", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     dotnet: [
       {
         name: "Core",
@@ -198,7 +207,8 @@ test("validateMutationConfigReferences rejects a dotnet testProjectDir outside t
 test("validateMutationConfigReferences reports a missing dotnet testProjectDir", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     dotnet: [
       {
         name: "Core",

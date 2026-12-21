@@ -43,6 +43,45 @@ const CONFIG = {
   },
 };
 
+const TAP_STRYKER = {
+  cwd: ".",
+  runner: "tap",
+  testGlobs: ["tests/**/*.test.ts"],
+  mutate: ["src/**/*.ts"],
+};
+
+const DOTNET_TARGETS = [
+  {
+    name: "Core",
+    testProjectDir: "tests/Core.Tests",
+    strykerConfig: { "stryker-config": { project: "Core.csproj" } },
+  },
+];
+
+const NODE_DEFAULT_DOTNET_TRIAL = {
+  schemaVersion: 3,
+  setups: {
+    default: { stryker: TAP_STRYKER },
+    trial: { extends: "default", dotnet: DOTNET_TARGETS },
+  },
+};
+
+const DOTNET_DEFAULT_NODE_TRIAL = {
+  schemaVersion: 3,
+  setups: {
+    default: { stryker: TAP_STRYKER, dotnet: DOTNET_TARGETS },
+    trial: { stryker: TAP_STRYKER },
+  },
+};
+
+const DOTNET_DEFAULT_INHERITING_TRIAL = {
+  schemaVersion: 3,
+  setups: {
+    default: { stryker: TAP_STRYKER, dotnet: DOTNET_TARGETS },
+    trial: { extends: "default" },
+  },
+};
+
 const FAKE_PODMAN = `#!/usr/bin/env bash
 set -euo pipefail
 {
@@ -785,6 +824,95 @@ test("host launcher unpinned dotnet config uses latest dotnet image", (t) => {
   assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
 });
 
+test("host launcher unpinned schema v3 config uses node image for the default setup", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: NODE_DEFAULT_DOTNET_TRIAL });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${REPO}:latest`), true);
+});
+
+test("host launcher unpinned schema v3 config uses dotnet image for a named setup with dotnet", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: NODE_DEFAULT_DOTNET_TRIAL });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground", "--setup", "trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${DOTNET_REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
+});
+
+test("host launcher unpinned schema v3 config uses node image for a standalone named setup", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: DOTNET_DEFAULT_NODE_TRIAL });
+
+  // Act
+  const result = workspace.run(["summary", "--setup", "trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${REPO}:latest`), true);
+});
+
+test("host launcher unpinned schema v3 config uses dotnet image for a setup inheriting dotnet", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+
+  // Act
+  const result = workspace.run(["baseline", "--setup=trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${DOTNET_REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
+});
+
+test("host launcher unpinned schema v3 config uses dotnet image for the dotnet default setup", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${DOTNET_REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
+});
+
 test("host launcher summary honours a custom --config path", (t) => {
   // Arrange
   const customPath = "tools/mutation/alt.json";
@@ -866,6 +994,38 @@ test("host launcher version reports an unpinned dotnet default", (t) => {
         },
       ],
     },
+  });
+
+  // Act
+  const result = workspace.run(["version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(
+    result.stdout,
+    `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`,
+  );
+});
+
+test("host launcher version reports the schema v3 default setup image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: NODE_DEFAULT_DOTNET_TRIAL });
+
+  // Act
+  const result = workspace.run(["version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(
+    result.stdout,
+    `mutation-harness unknown\nimage ${REPO}:latest (unpinned)\n`,
+  );
+});
+
+test("host launcher version reports a schema v3 dotnet default setup image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
   });
 
   // Act
@@ -1068,6 +1228,50 @@ test("host launcher update pins an unpinned dotnet config on the dotnet image", 
   });
   const env = {
     FAKE_GIT_TAGS: "5555555555555555555555555555555555555555\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${DOTNET_REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
+});
+
+test("host launcher update pins an unpinned schema v3 config on the default setup image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, { config: NODE_DEFAULT_DOTNET_TRIAL });
+  const env = {
+    FAKE_GIT_TAGS: "5656565656565656565656565656565656565656\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.2.0`]);
+});
+
+test("host launcher update pins an unpinned schema v3 dotnet default config on the dotnet image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+  const env = {
+    FAKE_GIT_TAGS: "5757575757575757575757575757575757575757\trefs/tags/v1.2.0",
     FAKE_REPO_DIGEST: `${DOTNET_REPO}@sha256:${NEW_DIGEST_HEX}`,
   };
 
@@ -1532,3 +1736,82 @@ test("host launcher update refuses offline", (t) => {
   assert.match(result.stderr, /update needs the network/u);
   assert.equal(result.calls.length, 0);
 });
+
+test("host launcher audit forwards --setup and force to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["audit", "--setup", "trial", "--force"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-6), [
+    "audit",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+    "--force",
+  ]);
+});
+
+test("host launcher dry forwards --setup=<name> to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["dry", "--setup=trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-5), [
+    "dry",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+  ]);
+});
+
+test("host launcher summary forwards --setup to the engine", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t);
+
+  // Act
+  const result = workspace.run(["summary", "--setup=trial"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const runArgs = runCall(result);
+  assert.deepEqual(runArgs.slice(-5), [
+    "summary",
+    "--config",
+    CONFIG_PATH,
+    "--setup",
+    "trial",
+  ]);
+});
+
+// Why not use property here: four fixed argument-shape rejection cases, not a generated input domain.
+for (const args of [
+  ["audit", "--setup"],
+  ["audit", "--setup="],
+  ["summary", "--setup"],
+  ["summary", "--setup="],
+]) {
+  test(`host launcher ${args[0]} rejects ${args[1]} without a name`, (t) => {
+    // Arrange
+    const workspace = workspaceFor(t);
+
+    // Act
+    const result = workspace.run(args);
+
+    // Assert
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--setup requires a name/u);
+    assert.equal(result.calls.length, 0);
+  });
+}

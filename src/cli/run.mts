@@ -19,7 +19,9 @@ import {
 } from "../core/mutation-commands.mts";
 import {
   parseMutationConfigText,
+  selectMutationSetup,
   type MutationConfig,
+  type MutationHarnessConfig,
 } from "../core/mutation-config.mts";
 import { validateMutationConfigReferences } from "../core/mutation-config-references.mts";
 
@@ -65,11 +67,11 @@ export function cliUsage(): string {
   return [
     "usage: mutation-harness <command> [options]",
     "",
-    "  validate-config [--config <path>]",
-    "  audit [--config <path>] [--force|-f]",
-    "  dry [--config <path>]",
-    "  summary [--config <path>]",
-    "  baseline [--config <path>]",
+    "  validate-config [--config <path>] [--setup <name>]",
+    "  audit [--config <path>] [--setup <name>] [--force|-f]",
+    "  dry [--config <path>] [--setup <name>]",
+    "  summary [--config <path>] [--setup <name>]",
+    "  baseline [--config <path>] [--setup <name>]",
     "  compare <before.json|before.csv> <after.json|after.csv> [out-dir]",
     "",
     `  --config defaults to ${DEFAULT_CONFIG_PATH}`,
@@ -78,36 +80,75 @@ export function cliUsage(): string {
   ].join("\n");
 }
 
-interface ParsedOptions {
-  readonly kind: "help" | "run";
-  readonly configPath?: string;
-  readonly remaining: readonly string[];
-}
+type ParsedOptions =
+  | { readonly kind: "help"; readonly remaining: readonly string[] }
+  | {
+      readonly kind: "run";
+      readonly configPath?: string;
+      readonly setup?: string;
+      readonly remaining: readonly string[];
+    };
 
 type OptionResult =
   ParsedOptions | { readonly kind: "error"; readonly message: string };
 
-type ConfigArg =
+type ValueArg =
   | { readonly kind: "none" }
   | { readonly kind: "error" }
   | { readonly kind: "ok"; readonly value: string; readonly consumed: number };
 
-function readConfigArg(
+function readFlagValue(
   args: readonly string[],
   index: number,
   arg: string,
-): ConfigArg {
-  if (arg === "--config") {
+  flag: string,
+): ValueArg {
+  if (arg === flag) {
     const value = args[index + 1];
     return value === undefined
       ? { kind: "error" }
       : { kind: "ok", value, consumed: 2 };
   }
-  if (!arg.startsWith("--config=")) {
+  if (!arg.startsWith(`${flag}=`)) {
     return { kind: "none" };
   }
-  const value = arg.slice("--config=".length);
+  const value = arg.slice(flag.length + 1);
   return value === "" ? { kind: "error" } : { kind: "ok", value, consumed: 1 };
+}
+
+type RunOptions = Extract<OptionResult, { readonly kind: "run" }>;
+
+function executeConfigCommand(
+  subcommand: ConfigCommand,
+  options: RunOptions,
+  ports: CliPorts,
+): number {
+  const root = ports.process.cwd();
+  const configPath = resolvePath(
+    root,
+    options.configPath ?? DEFAULT_CONFIG_PATH,
+  );
+  const loaded = loadConfig(ports, configPath);
+  if (loaded.kind === "error") {
+    return fail(ports, loaded.message);
+  }
+  const resolved = resolveConfigForCommand(
+    subcommand,
+    loaded.config,
+    ports,
+    root,
+    options.setup,
+  );
+  if (resolved.kind === "error") {
+    return fail(ports, resolved.message);
+  }
+  return dispatchConfigCommand(
+    subcommand,
+    ports,
+    root,
+    resolved.config,
+    options.remaining,
+  );
 }
 
 function isHelpArg(arg: string): boolean {
@@ -122,6 +163,11 @@ type ParsedToken =
       readonly value: string;
       readonly consumed: number;
     }
+  | {
+      readonly kind: "setup";
+      readonly value: string;
+      readonly consumed: number;
+    }
   | { readonly kind: "force" };
 
 function parseToken(
@@ -133,12 +179,19 @@ function parseToken(
   if (isHelpArg(arg)) {
     return { kind: "help" };
   }
-  const config = readConfigArg(args, index, arg);
+  const config = readFlagValue(args, index, arg, "--config");
   if (config.kind === "error") {
     return { kind: "error", message: "--config requires a path" };
   }
   if (config.kind === "ok") {
     return { kind: "config", value: config.value, consumed: config.consumed };
+  }
+  const setup = readFlagValue(args, index, arg, "--setup");
+  if (setup.kind === "error") {
+    return { kind: "error", message: "--setup requires a name" };
+  }
+  if (setup.kind === "ok") {
+    return { kind: "setup", value: setup.value, consumed: setup.consumed };
   }
   if (subcommand === "audit" && (arg === "--force" || arg === "-f")) {
     return { kind: "force" };
@@ -146,12 +199,31 @@ function parseToken(
   return { kind: "error", message: `unknown argument: ${arg}` };
 }
 
+function applyOptionToken(
+  token: Exclude<ParsedToken, { readonly kind: "help" | "error" }>,
+  options: { configPath?: string; setup?: string; remaining: string[] },
+): number {
+  if (token.kind === "config") {
+    options.configPath = token.value;
+    return token.consumed;
+  }
+  if (token.kind === "setup") {
+    options.setup = token.value;
+    return token.consumed;
+  }
+  options.remaining.push("--force");
+  return 1;
+}
+
 function parseOptions(
   subcommand: ConfigCommand,
   args: readonly string[],
 ): OptionResult {
-  let configPath: string | undefined;
-  const remaining: string[] = [];
+  const options: {
+    configPath?: string;
+    setup?: string;
+    remaining: string[];
+  } = { remaining: [] };
   let index = 0;
   while (index < args.length) {
     const token = parseToken(subcommand, args, index);
@@ -161,18 +233,15 @@ function parseOptions(
     if (token.kind === "error") {
       return token;
     }
-    if (token.kind === "config") {
-      configPath = token.value;
-      index += token.consumed;
-      continue;
-    }
-    remaining.push("--force");
-    index += 1;
+    index += applyOptionToken(token, options);
   }
   return {
     kind: "run",
-    ...(configPath === undefined ? {} : { configPath }),
-    remaining,
+    ...(options.configPath === undefined
+      ? {}
+      : { configPath: options.configPath }),
+    ...(options.setup === undefined ? {} : { setup: options.setup }),
+    remaining: options.remaining,
   };
 }
 
@@ -181,29 +250,8 @@ function resolvePath(root: string, path: string): string {
 }
 
 type LoadConfigResult =
-  | { readonly kind: "ok"; readonly config: MutationConfig }
+  | { readonly kind: "ok"; readonly config: MutationHarnessConfig }
   | { readonly kind: "error"; readonly message: string };
-
-function loadValidatedConfig(
-  ports: CliPorts,
-  root: string,
-  subcommand: ConfigCommand,
-  configPath: string,
-): LoadConfigResult {
-  const loaded = loadConfig(ports, configPath);
-  if (loaded.kind === "error") {
-    return loaded;
-  }
-  const referenceError = referenceErrorFor(
-    subcommand,
-    ports,
-    root,
-    loaded.config,
-  );
-  return referenceError === null
-    ? loaded
-    : { kind: "error", message: referenceError };
-}
 
 function loadConfig(ports: CliPorts, configPath: string): LoadConfigResult {
   if (!ports.fs.exists(configPath)) {
@@ -284,20 +332,76 @@ function fail(ports: CliPorts, message: string): number {
   return 2;
 }
 
-function referenceErrorFor(
-  subcommand: ConfigCommand,
+function validateReferences(
   ports: CliPorts,
   root: string,
   config: MutationConfig,
 ): string | null {
-  if (!REFERENCE_VALIDATED_COMMANDS.has(subcommand)) {
-    return null;
-  }
   return validateMutationConfigReferences(config, {
     root,
     exists: (path) => ports.fs.exists(path),
     readFile: (path) => ports.fs.readFile(path),
   });
+}
+
+type SelectedConfigResult =
+  | { readonly kind: "ok"; readonly config: MutationConfig }
+  | { readonly kind: "error"; readonly message: string };
+
+function validateAllSetups(
+  harness: MutationHarnessConfig,
+  ports: CliPorts,
+  root: string,
+): string | null {
+  for (const name of Object.keys(harness.setups)) {
+    const selected = selectMutationSetup(harness, name) as {
+      readonly kind: "ok";
+      readonly config: MutationConfig;
+    };
+    const referenceError = validateReferences(ports, root, selected.config);
+    if (referenceError !== null) {
+      return name === "default"
+        ? referenceError
+        : `setup ${name}: ${referenceError}`;
+    }
+  }
+  return null;
+}
+
+function resolveConfigForCommand(
+  subcommand: ConfigCommand,
+  harness: MutationHarnessConfig,
+  ports: CliPorts,
+  root: string,
+  requested: string | undefined,
+): SelectedConfigResult {
+  if (subcommand === "validate-config" && requested === undefined) {
+    const validationError = validateAllSetups(harness, ports, root);
+    return validationError === null
+      ? selectMutationSetup(harness)
+      : { kind: "error", message: validationError };
+  }
+  const selected = selectMutationSetup(harness, requested ?? "default");
+  if (selected.kind === "error") {
+    return selected;
+  }
+  if (
+    subcommand !== "validate-config" &&
+    !REFERENCE_VALIDATED_COMMANDS.has(subcommand)
+  ) {
+    return selected;
+  }
+  const referenceError = validateReferences(ports, root, selected.config);
+  if (referenceError === null) {
+    return selected;
+  }
+  return {
+    kind: "error",
+    message:
+      selected.config.setup === "default"
+        ? referenceError
+        : `setup ${selected.config.setup}: ${referenceError}`,
+  };
 }
 
 function dispatchConfigCommand(
@@ -358,20 +462,5 @@ export function runCli(argv: readonly string[], ports: CliPorts): number {
     ports.process.writeStdout(cliUsage());
     return 0;
   }
-  const root = ports.process.cwd();
-  const configPath = resolvePath(
-    root,
-    options.configPath ?? DEFAULT_CONFIG_PATH,
-  );
-  const loaded = loadValidatedConfig(ports, root, subcommand, configPath);
-  if (loaded.kind === "error") {
-    return fail(ports, loaded.message);
-  }
-  return dispatchConfigCommand(
-    subcommand,
-    ports,
-    root,
-    loaded.config,
-    options.remaining,
-  );
+  return executeConfigCommand(subcommand, options, ports);
 }

@@ -19,11 +19,14 @@ import {
 import {
   buildStrykerJsConfig,
   dotNetConfigPath,
+  dotNetOutputDir,
   renderDotNetConfig,
   renderStrykerJsConfigModule,
   selectTestFiles,
+  setupArtefactDir,
+  setupRunLogPath,
+  setupStrykerConfigPath,
   STRYKER_CORE_SCRIPT,
-  STRYKER_GENERATED_CONFIG_PATH,
 } from "./mutation-stryker-config.mts";
 
 /** Fixed shell path for coverage and dry-run commands. */
@@ -66,8 +69,8 @@ export interface MutationAuditEnvironment {
 /** The audit subcommand usage text. */
 export function mutationAuditUsage(): string {
   return (
-    `usage: mutation-harness audit [--force] [--config <path>]\n` +
-    `       mutation-harness dry [--config <path>]\n` +
+    `usage: mutation-harness audit [--force] [--config <path>] [--setup <name>]\n` +
+    `       mutation-harness dry [--config <path>] [--setup <name>]\n` +
     `MUTATION_CONCURRENCY sets Stryker workers (default ${DEFAULT_MUTATION_CONCURRENCY}).\n`
   );
 }
@@ -168,7 +171,7 @@ function runDotNetTargets(
     environment.stdout.write(`Running ${target.name} Stryker.NET audit...\n`);
     const configPath = repoPath(
       environment.root,
-      dotNetConfigPath(target.name),
+      dotNetConfigPath(environment.config.setup, target.name),
     );
     environment.writeFile(configPath, renderDotNetConfig(target.strykerConfig));
     const result = environment.runner(
@@ -180,7 +183,7 @@ function runDotNetTargets(
         "--output",
         repoPath(
           environment.root,
-          `.mutation-testing/${target.name.toLowerCase()}`,
+          dotNetOutputDir(environment.config.setup, target.name),
         ),
         "--concurrency",
         String(concurrency),
@@ -254,10 +257,14 @@ function writeGeneratedStrykerConfig(
   }
   const config = buildStrykerJsConfig(stryker, {
     root: environment.root,
+    setup: environment.config.setup,
     concurrency,
     testFiles,
   });
-  const path = repoPath(environment.root, STRYKER_GENERATED_CONFIG_PATH);
+  const path = repoPath(
+    environment.root,
+    setupStrykerConfigPath(environment.config.setup),
+  );
   environment.writeFile(path, renderStrykerJsConfigModule(config));
   return { kind: "ok", path };
 }
@@ -281,7 +288,10 @@ function shellCommandForAudit(
   extraArgs: readonly string[],
 ): string {
   const command = strykerCommandLine(configPath, extraArgs);
-  const logPath = repoPath(environment.root, ".mutation-testing/run.log");
+  const logPath = repoPath(
+    environment.root,
+    setupRunLogPath(environment.config.setup),
+  );
   return `${command} 2>&1 | tee ${shellQuote(logPath)}`;
 }
 
@@ -360,7 +370,9 @@ export function runMutationAuditCli(
     return 2;
   }
 
-  environment.mkdir(repoPath(environment.root, ".mutation-testing"));
+  environment.mkdir(
+    repoPath(environment.root, setupArtefactDir(environment.config.setup)),
+  );
 
   const dotnetTargets = environment.config.dotnet ?? [];
   const stryker = environment.config.stryker;
@@ -465,7 +477,9 @@ export function runMutationDryCli(
     environment.stderr.write(`${concurrency.message}\n`);
     return 2;
   }
-  environment.mkdir(repoPath(environment.root, ".mutation-testing"));
+  environment.mkdir(
+    repoPath(environment.root, setupArtefactDir(environment.config.setup)),
+  );
   const generated = writeGeneratedStrykerConfig(
     environment,
     stryker,

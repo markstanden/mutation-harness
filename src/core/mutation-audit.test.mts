@@ -53,7 +53,8 @@ const DOTNET_REPORT = JSON.stringify({
 });
 
 const MIXED_CONFIG: MutationConfig = {
-  schemaVersion: 2,
+  schemaVersion: 3,
+  setup: "default",
   coverage: { command: "npm run test:coverage" },
   stryker: {
     cwd: ".",
@@ -76,20 +77,21 @@ const MIXED_CONFIG: MutationConfig = {
 };
 
 function baseFiles(config: MutationConfig = MIXED_CONFIG): Map<string, string> {
+  const artefactDir =
+    config.setup === "default"
+      ? ".mutation-testing"
+      : `.mutation-testing/${config.setup}`;
   const files = new Map<string, string>([
     ["coverage/lcov.info", "SF:src/core/a.mts\nDA:10,1\nend_of_record\n"],
-    [
-      ".mutation-testing/lcov.info",
-      "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
-    ],
-    [".mutation-testing/run.log", "net 12 ms"],
+    [`${artefactDir}/lcov.info`, "SF:src/core/a.mts\nDA:10,1\nend_of_record\n"],
+    [`${artefactDir}/run.log`, "net 12 ms"],
   ]);
   if (config.stryker !== undefined) {
-    files.set(".mutation-testing/report.json", SCRIPT_REPORT);
+    files.set(`${artefactDir}/report.json`, SCRIPT_REPORT);
   }
   for (const target of config.dotnet ?? []) {
     files.set(
-      `.mutation-testing/${target.name.toLowerCase()}/reports/mutation-report.json`,
+      `${artefactDir}/${target.name.toLowerCase()}/reports/mutation-report.json`,
       DOTNET_REPORT,
     );
   }
@@ -184,10 +186,29 @@ function fakeEnvironment({
   };
 }
 
+test("mutationAuditUsage lists --setup for audit", () => {
+  // Act & Assert
+  assert.match(
+    mutationAuditUsage(),
+    /mutation-harness audit \[--force\] \[--config <path>\] \[--setup <name>\]/u,
+  );
+});
+
+test("mutationAuditUsage lists --setup for dry", () => {
+  // Act & Assert
+  assert.match(
+    mutationAuditUsage(),
+    /mutation-harness dry \[--config <path>\] \[--setup <name>\]/u,
+  );
+});
+
 for (const arg of ["--help", "-h"]) {
   test(`runMutationAuditCli ${arg} prints usage without effects`, () => {
     // Arrange
-    const fake = fakeEnvironment({ args: [arg], config: { schemaVersion: 2 } });
+    const fake = fakeEnvironment({
+      args: [arg],
+      config: { schemaVersion: 3, setup: "default" },
+    });
 
     // Act
     const status = runMutationAuditCli(fake.environment);
@@ -204,7 +225,7 @@ test("runMutationAuditCli unknown argument returns two without effects", () => {
   // Arrange
   const fake = fakeEnvironment({
     args: ["--wat"],
-    config: { schemaVersion: 2 },
+    config: { schemaVersion: 3, setup: "default" },
   });
 
   // Act
@@ -247,6 +268,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
     "/repo/.mutation-testing",
     "/repo/.mutation-testing",
     "/repo/.mutation-testing/summary",
+    "/repo/tools/mutation",
   ]);
   assert.deepEqual(
     fake.calls.map((call) => ({
@@ -327,6 +349,35 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
   );
 });
 
+test("runMutationAuditCli runs a named setup .NET target in its isolated artefact directory", () => {
+  // Arrange
+  const config: MutationConfig = {
+    schemaVersion: 3,
+    setup: "trial",
+    dotnet: MIXED_CONFIG.dotnet ?? [],
+  };
+  const fake = fakeEnvironment({ config });
+
+  // Act
+  const status = runMutationAuditCli(fake.environment);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/trial/stryker-core.json"),
+    true,
+  );
+  const dotnet = fake.calls.find(
+    (call) => call.command === "dotnet" && call.args[0] === "stryker",
+  );
+  assert.ok(dotnet);
+  const outputIndex = dotnet.args.indexOf("--output");
+  assert.equal(
+    dotnet.args[outputIndex + 1],
+    "/repo/.mutation-testing/trial/core",
+  );
+});
+
 test("runMutationAuditCli force run passes --force only to StrykerJS", () => {
   // Arrange
   const fake = fakeEnvironment({ args: ["--force"], concurrency: "16" });
@@ -367,7 +418,8 @@ test("runMutationAuditCli short force flag passes --force to StrykerJS", () => {
 test("runMutationAuditCli runs StrykerJS from its configured cwd", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: "frontend",
       runner: "tap",
@@ -390,7 +442,8 @@ test("runMutationAuditCli runs StrykerJS from its configured cwd", () => {
 test("runMutationAuditCli selects sorted tap test files minus exclusions for the generated config", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: ".",
       runner: "tap",
@@ -433,7 +486,8 @@ test("runMutationAuditCli selects sorted tap test files minus exclusions for the
 test("runMutationAuditCli dotnet-only audit restores, runs one target and skips script summary", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     dotnet: MIXED_CONFIG.dotnet ?? [],
   };
   const fake = fakeEnvironment({ config });
@@ -522,7 +576,8 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "summary failure",
     config: {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      setup: "default",
       stryker: MIXED_CONFIG.stryker!,
     },
     files: new Map([
@@ -537,7 +592,8 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "baseline failure",
     config: {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      setup: "default",
       stryker: MIXED_CONFIG.stryker!,
       dotnet: MIXED_CONFIG.dotnet!,
     },
@@ -601,7 +657,8 @@ test("runMutationAuditCli surfaces child stderr and spawn error on step failure"
 test("runMutationAuditCli summary failure stops before baseline", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: MIXED_CONFIG.stryker!,
   };
   const fake = fakeEnvironment({
@@ -681,7 +738,8 @@ test("runMutationDryCli stops before Stryker when tap test selection fails", () 
 test("runMutationDryCli skips git test selection for a Vitest runner", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: "default",
     stryker: {
       cwd: "frontend",
       runner: "vitest",
@@ -728,7 +786,9 @@ test("runMutationDryCli reports diagnostics for a failing dry command", () => {
 
 test("runMutationDryCli rejects a config without StrykerJS", () => {
   // Arrange
-  const fake = fakeEnvironment({ config: { schemaVersion: 2 } });
+  const fake = fakeEnvironment({
+    config: { schemaVersion: 3, setup: "default" },
+  });
 
   // Act
   const status = runMutationDryCli(fake.environment);

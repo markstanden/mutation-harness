@@ -56,7 +56,8 @@ const STRYKER = {
 };
 
 const CONFIG: MutationConfig = {
-  schemaVersion: 2,
+  schemaVersion: 3,
+  setup: "default",
   coverage: { command: "npm run test:coverage" },
   stryker: STRYKER,
   dotnet: [
@@ -202,9 +203,26 @@ test("runCoverage runs the configured command from the repo root and copies lcov
   ]);
 });
 
+test("runCoverage copies lcov into the named setup artefact directory", () => {
+  // Arrange
+  const { io, calls } = coverageHarness({ ...CONFIG, setup: "trial" });
+
+  // Act
+  const status = runCoverage(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(calls, [
+    "run npm run test:coverage /repo",
+    "exists /repo/coverage/lcov.info",
+    "mkdir /repo/.mutation-testing/trial",
+    "copy /repo/coverage/lcov.info /repo/.mutation-testing/trial/lcov.info",
+  ]);
+});
+
 test("runCoverage rejects a config without a coverage command", () => {
   // Arrange
-  const { io, calls } = coverageHarness({ schemaVersion: 2 });
+  const { io, calls } = coverageHarness({ schemaVersion: 3, setup: "default" });
 
   // Act
   const status = runCoverage(io);
@@ -268,10 +286,39 @@ test("runSummary writes summary markdown and survivor ledger for a configured sc
   assert.match(logs[0] ?? "", /^total=1 killed=0/u);
 });
 
+test("runSummary reads and writes within the named setup artefact directory", () => {
+  // Arrange
+  const { io, writes, logs, mkdirs } = reportHarness({
+    config: { ...CONFIG, setup: "trial" },
+    files: {
+      ".mutation-testing/trial/report.json": REPORT,
+      ".mutation-testing/trial/lcov.info":
+        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/run.log": "net 42.5 ms",
+    },
+  });
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(mkdirs, ["/repo/.mutation-testing/trial/summary"]);
+  assert.deepEqual([...writes.keys()].sort(), [
+    "/repo/.mutation-testing/trial/summary/module-summary.md",
+    "/repo/.mutation-testing/trial/summary/survivors.csv",
+  ]);
+  assert.match(
+    writes.get("/repo/.mutation-testing/trial/summary/survivors.csv") ?? "",
+    /src\/core\/a\.mts/u,
+  );
+  assert.match(logs[0] ?? "", /^total=1 killed=0/u);
+});
+
 test("runSummary skips cleanly when no script audit is configured", () => {
   // Arrange
   const { io, logs, writes } = reportHarness({
-    config: { schemaVersion: 2 },
+    config: { schemaVersion: 3, setup: "default" },
   });
 
   // Act
@@ -350,7 +397,7 @@ test("runSummary fails on a missing lcov report", () => {
 test("runSummary succeeds for a stryker-only config without coverage or lcov", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: { ".mutation-testing/report.json": REPORT },
   });
 
@@ -368,7 +415,7 @@ test("runSummary succeeds for a stryker-only config without coverage or lcov", (
 test("runSummary uses an existing lcov for a stryker-only config", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/lcov.info":
@@ -390,7 +437,7 @@ test("runSummary uses an existing lcov for a stryker-only config", () => {
 test("runSummary fails when the optional lcov cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/lcov.info": "SF:src/core/a.mts\n",
@@ -415,7 +462,7 @@ test("runSummary fails when the optional lcov cannot be read", () => {
 test("runSummary fails when the optional run log cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/run.log": "net 1 ms",
@@ -440,7 +487,7 @@ test("runSummary fails when the optional run log cannot be read", () => {
 test("runBaseline succeeds for a stryker-only config without lcov", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: { ".mutation-testing/report.json": REPORT },
   });
 
@@ -458,7 +505,7 @@ test("runBaseline succeeds for a stryker-only config without lcov", () => {
 test("runBaseline fails when the optional run log cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 2, stryker: STRYKER },
+    config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/run.log": "net 1 ms",
@@ -497,11 +544,43 @@ test("runBaseline renders .NET targets and the script audit and writes BASELINE.
   assert.deepEqual(logs, ["wrote /repo/tools/mutation/BASELINE.md"]);
 });
 
+test("runBaseline reads and writes within the named setup artefact directory", () => {
+  // Arrange
+  const { io, writes, logs, mkdirs } = reportHarness({
+    config: { ...CONFIG, setup: "trial" },
+    files: {
+      ".mutation-testing/trial/report.json": REPORT,
+      ".mutation-testing/trial/lcov.info":
+        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/core/reports/mutation-report.json":
+        DOTNET_REPORT,
+      ".mutation-testing/trial/run.log": "net 42.5 ms",
+    },
+  });
+
+  // Act
+  const status = runBaseline(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(mkdirs, ["/repo/.mutation-testing/trial"]);
+  assert.deepEqual(
+    [...writes.keys()],
+    ["/repo/.mutation-testing/trial/BASELINE.md"],
+  );
+  const markdown =
+    writes.get("/repo/.mutation-testing/trial/BASELINE.md") ?? "";
+  assert.match(markdown, /\| Core\s+\|/u);
+  assert.match(markdown, /## Script audit/u);
+  assert.deepEqual(logs, ["wrote /repo/.mutation-testing/trial/BASELINE.md"]);
+});
+
 test("runBaseline works for a .NET-only config without lcov or run log", () => {
   // Arrange
   const { io, writes } = reportHarness({
     config: {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      setup: "default",
       dotnet: CONFIG.dotnet ?? [],
     },
     files: {

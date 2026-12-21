@@ -30,16 +30,15 @@ DEFAULT_HOST_TMP="/var/tmp/mutation-audit"
 AUDIT_TMP="/mutation-tmp"
 DEFAULT_CONCURRENCY=4
 RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-DOTNET_SECTION_RE='"dotnet":\[[^]]'
 UPDATE_WORK=""
 
 usage() {
 	cat <<'EOF'
-usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
-       mutation-harness dry [--foreground|-f] [--config <path>]
-       mutation-harness summary [--config <path>]
-       mutation-harness baseline [--config <path>]
-       mutation-harness validate-config [--config <path>]
+usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>] [--setup <name>]
+       mutation-harness dry [--foreground|-f] [--config <path>] [--setup <name>]
+       mutation-harness summary [--config <path>] [--setup <name>]
+       mutation-harness baseline [--config <path>] [--setup <name>]
+       mutation-harness validate-config [--config <path>] [--setup <name>]
        mutation-harness compare <before> <after> [out-dir]
        mutation-harness version | --version
        mutation-harness update [<vX.Y.Z>|latest] [--config <path>]
@@ -47,6 +46,7 @@ usage: mutation-harness audit [--foreground|-f] [--force] [--config <path>]
   --foreground, -f  run attached and remove the containing container on exit
   --force           forward --force to StrykerJS
   --config          consumer config path (default tools/mutation/mutation-harness.config.json)
+  --setup           named setup to run (default: default)
   --help, -h        print this message
 
 An omitted image pin in the config uses the latest published image and says so.
@@ -164,20 +164,69 @@ process.stdout.write("pin:" + image + "\n");
 NODE
 }
 
-# Print the configured immutable image pin, `unpinned` when the config's
-# `image` key is absent, or `invalid:<value>` in soft mode. A written pin must
-# be a non-empty digest-pinned string; omitting `image` is the supported way
-# to ride latest.
-config_declares_dotnet() {
-	local file="$1" compact
-	[[ -f "${file}" ]] || return 1
-	compact="$(tr -d '[:space:]' <"${file}")"
-	[[ "${compact}" =~ ${DOTNET_SECTION_RE} ]]
+# Print `dotnet` when the selected setup declares dotnet targets, else `node`.
+# Parses the JSON so schema-v3 setups and extends inheritance are respected.
+selected_image_kind() {
+	local file="$1" setup="${2:-default}"
+	[[ -f "${file}" ]] || {
+		echo "node"
+		return 0
+	}
+	require_node
+	IMAGE_FILE="${file}" SETUP_NAME="${setup}" node - <<'NODE'
+const fs = require("node:fs");
+function isRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function hasTargets(value) {
+    return Array.isArray(value) && value.length > 0;
+}
+let data;
+try {
+    data = JSON.parse(fs.readFileSync(process.env.IMAGE_FILE, "utf8"));
+} catch {
+    process.stdout.write("node\n");
+    process.exit(0);
+}
+if (!isRecord(data)) {
+    process.stdout.write("node\n");
+    process.exit(0);
+}
+const name = process.env.SETUP_NAME || "default";
+let dotnet;
+if (isRecord(data.setups)) {
+    const setups = data.setups;
+    if (!Object.prototype.hasOwnProperty.call(setups, name)) {
+        process.stdout.write("node\n");
+        process.exit(0);
+    }
+    const selected = setups[name];
+    if (!isRecord(selected)) {
+        process.stdout.write("node\n");
+        process.exit(0);
+    }
+    const defaultSetup = Object.prototype.hasOwnProperty.call(setups, "default")
+        ? setups.default
+        : undefined;
+    const inherits =
+        name !== "default" &&
+        selected.extends === "default" &&
+        isRecord(defaultSetup);
+    dotnet = selected.dotnet !== undefined
+        ? selected.dotnet
+        : inherits
+          ? defaultSetup.dotnet
+          : undefined;
+} else {
+    dotnet = data.dotnet;
+}
+process.stdout.write(hasTargets(dotnet) ? "dotnet\n" : "node\n");
+NODE
 }
 
 default_image_repo() {
-	local root="$1" config_rel="$2"
-	if config_declares_dotnet "${root}/${config_rel}"; then
+	local root="$1" config_rel="$2" setup="${3:-default}"
+	if [[ "$(selected_image_kind "${root}/${config_rel}" "${setup}")" == "dotnet" ]]; then
 		echo "${IMAGE_REPO_DOTNET}"
 		return 0
 	fi
@@ -241,10 +290,10 @@ read_pin() {
 }
 
 resolve_image() {
-	local root="$1" config_rel="$2" pin
+	local root="$1" config_rel="$2" setup="${3:-default}" pin
 	pin="$(read_pin "${root}" "${config_rel}" strict)"
 	if [[ "${pin}" == "unpinned" ]]; then
-		IMAGE="$(default_image_repo "${root}" "${config_rel}"):latest"
+		IMAGE="$(default_image_repo "${root}" "${config_rel}" "${setup}"):latest"
 		echo "${PROGRAM}: no image pin in ${config_rel}; using ${IMAGE}" >&2
 		return 0
 	fi
@@ -292,7 +341,7 @@ host_ids() {
 cmd_audit_like() {
 	local verb="$1"
 	shift
-	local foreground=0 force=0 config_rel="${CONFIG_FILE}"
+	local foreground=0 force=0 config_rel="${CONFIG_FILE}" setup=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--foreground | -f)
@@ -319,6 +368,22 @@ cmd_audit_like() {
 			}
 			shift
 			;;
+		--setup)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			setup="$2"
+			shift 2
+			;;
+		--setup=*)
+			setup="${1#--setup=}"
+			[[ -n "${setup}" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			shift
+			;;
 		--help | -h)
 			usage
 			exit 0
@@ -333,7 +398,7 @@ cmd_audit_like() {
 	local root
 	root="$(repo_root)"
 	config_rel="$(resolve_config_rel "${root}" "${config_rel}")"
-	resolve_image "${root}" "${config_rel}"
+	resolve_image "${root}" "${config_rel}" "${setup}"
 	validate_concurrency
 
 	local engine
@@ -376,11 +441,17 @@ cmd_audit_like() {
 	)
 	if [[ "${verb}" == "audit" ]]; then
 		args+=(audit --config "${config_rel}")
+		if [[ -n "${setup}" ]]; then
+			args+=(--setup "${setup}")
+		fi
 		if [[ "${force}" -eq 1 ]]; then
 			args+=(--force)
 		fi
 	else
 		args+=(dry --config "${config_rel}")
+		if [[ -n "${setup}" ]]; then
+			args+=(--setup "${setup}")
+		fi
 	fi
 
 	if [[ "${foreground}" -eq 1 ]]; then
@@ -421,7 +492,7 @@ run_ephemeral() {
 cmd_config_ephemeral() {
 	local verb="$1"
 	shift
-	local config_rel="${CONFIG_FILE}"
+	local config_rel="${CONFIG_FILE}" setup=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--config)
@@ -440,6 +511,22 @@ cmd_config_ephemeral() {
 			}
 			shift
 			;;
+		--setup)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			setup="$2"
+			shift 2
+			;;
+		--setup=*)
+			setup="${1#--setup=}"
+			[[ -n "${setup}" ]] || {
+				echo "${PROGRAM}: --setup requires a name" >&2
+				exit 2
+			}
+			shift
+			;;
 		--help | -h)
 			usage
 			exit 0
@@ -453,12 +540,16 @@ cmd_config_ephemeral() {
 	local root
 	root="$(repo_root)"
 	config_rel="$(resolve_config_rel "${root}" "${config_rel}")"
-	resolve_image "${root}" "${config_rel}"
+	resolve_image "${root}" "${config_rel}" "${setup}"
 	local engine
 	engine="$(pick_engine)"
 	require_image "${engine}" "${IMAGE}"
+	local -a setup_args=()
+	if [[ -n "${setup}" ]]; then
+		setup_args=(--setup "${setup}")
+	fi
 	run_ephemeral "${root}" "${engine}" "${IMAGE}" "${verb}" \
-		--config "${config_rel}"
+		--config "${config_rel}" "${setup_args[@]}"
 }
 
 cmd_compare() {

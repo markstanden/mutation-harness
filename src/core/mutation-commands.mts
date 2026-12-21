@@ -2,7 +2,16 @@
 // baseline and compare over injected effects.
 
 import type { MutationConfig } from "./mutation-config.mts";
-import { STRYKER_REPORT_PATH } from "./mutation-stryker-config.mts";
+import {
+  dotNetReportPath,
+  setupArtefactDir,
+  setupBaselineDir,
+  setupBaselinePath,
+  setupLcovPath,
+  setupReportPath,
+  setupRunLogPath,
+  setupSummaryDir,
+} from "./mutation-stryker-config.mts";
 import {
   compareMutationReports,
   compareReport,
@@ -16,11 +25,6 @@ import {
 } from "./mutation-report.mts";
 
 const LCOV_PATH = "coverage/lcov.info";
-const ARTEFACT_DIR = ".mutation-testing";
-const LCOV_COPY = ".mutation-testing/lcov.info";
-const RUN_LOG = ".mutation-testing/run.log";
-const SUMMARY_DIR = ".mutation-testing/summary";
-const BASELINE_PATH = "tools/mutation/BASELINE.md";
 const COMPARE_USAGE =
   "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]";
 
@@ -252,9 +256,9 @@ export function runCoverage(io: CoverageIo): number {
     );
     return 1;
   }
-  const artefactDir = repoPath(io.root, ARTEFACT_DIR);
+  const artefactDir = repoPath(io.root, setupArtefactDir(io.config.setup));
   io.mkdir(artefactDir);
-  io.copyFile(lcovPath, repoPath(io.root, LCOV_COPY));
+  io.copyFile(lcovPath, repoPath(io.root, setupLcovPath(io.config.setup)));
   return 0;
 }
 
@@ -268,8 +272,10 @@ type OptionalNumber =
   | { readonly kind: "ok"; readonly value: number | null }
   | { readonly kind: "error" };
 
-function dryRunNetMs(io: ReportFileIo & { root: string }): OptionalNumber {
-  const logPath = repoPath(io.root, RUN_LOG);
+function dryRunNetMs(
+  io: ReportFileIo & { root: string; config: MutationConfig },
+): OptionalNumber {
+  const logPath = repoPath(io.root, setupRunLogPath(io.config.setup));
   if (!io.exists(logPath)) {
     return { kind: "ok", value: null };
   }
@@ -285,7 +291,7 @@ type TextResult =
   { readonly kind: "ok"; readonly text: string } | { readonly kind: "error" };
 
 function readScriptLcov(io: ReportIo): TextResult {
-  const lcovPath = repoPath(io.root, LCOV_COPY);
+  const lcovPath = repoPath(io.root, setupLcovPath(io.config.setup));
   if (io.config.coverage !== undefined) {
     const lcov = readLcov(io, lcovPath);
     return lcov === null ? { kind: "error" } : { kind: "ok", text: lcov };
@@ -310,7 +316,7 @@ export function runSummary(io: ReportIo): number {
     io.log("no stryker audit configured; summary skipped");
     return 0;
   }
-  const reportPath = repoPath(io.root, STRYKER_REPORT_PATH);
+  const reportPath = repoPath(io.root, setupReportPath(io.config.setup));
   const report = readReport(io, reportPath);
   if (report === null) {
     return 1;
@@ -328,7 +334,7 @@ export function runSummary(io: ReportIo): number {
     lcov: lcov.text,
     dryRunNetMs: dryRun.value,
   });
-  const outDir = repoPath(io.root, SUMMARY_DIR);
+  const outDir = repoPath(io.root, setupSummaryDir(io.config.setup));
   io.mkdir(outDir);
   io.writeFile(repoPath(outDir, "module-summary.md"), summary.markdown);
   io.writeFile(repoPath(outDir, "survivors.csv"), summary.ledger);
@@ -343,7 +349,7 @@ function readDotNetReports(io: ReportIo): NamedMutationReport[] | null {
   for (const target of io.config.dotnet ?? []) {
     const path = repoPath(
       io.root,
-      `${ARTEFACT_DIR}/${target.name.toLowerCase()}/reports/mutation-report.json`,
+      dotNetReportPath(io.config.setup, target.name),
     );
     const report = readReport(io, path);
     if (report === null) {
@@ -366,7 +372,7 @@ function readScriptBaselineData(io: ReportIo): ScriptBaselineData {
   if (io.config.stryker === undefined) {
     return { kind: "ok" };
   }
-  const reportPath = repoPath(io.root, STRYKER_REPORT_PATH);
+  const reportPath = repoPath(io.root, setupReportPath(io.config.setup));
   const scripts = readReport(io, reportPath);
   if (scripts === null) {
     return { kind: "error" };
@@ -408,7 +414,8 @@ export function runBaseline(io: ReportIo): number {
       dryRunNetMs: dryRun.value,
     },
   );
-  const outPath = repoPath(io.root, BASELINE_PATH);
+  io.mkdir(repoPath(io.root, setupBaselineDir(io.config.setup)));
+  const outPath = repoPath(io.root, setupBaselinePath(io.config.setup));
   io.writeFile(outPath, markdown);
   io.log(`wrote ${outPath}`);
   return 0;
