@@ -2,6 +2,7 @@
 // baseline and compare over injected effects.
 
 import type { MutationConfig } from "./mutation-config.mts";
+import { STRYKER_REPORT_PATH } from "./mutation-stryker-config.mts";
 import {
   compareMutationReports,
   compareReport,
@@ -309,7 +310,7 @@ export function runSummary(io: ReportIo): number {
     io.log("no stryker audit configured; summary skipped");
     return 0;
   }
-  const reportPath = repoPath(io.root, stryker.report);
+  const reportPath = repoPath(io.root, STRYKER_REPORT_PATH);
   const report = readReport(io, reportPath);
   if (report === null) {
     return 1;
@@ -365,7 +366,7 @@ function readScriptBaselineData(io: ReportIo): ScriptBaselineData {
   if (io.config.stryker === undefined) {
     return { kind: "ok" };
   }
-  const reportPath = repoPath(io.root, io.config.stryker.report);
+  const reportPath = repoPath(io.root, STRYKER_REPORT_PATH);
   const scripts = readReport(io, reportPath);
   if (scripts === null) {
     return { kind: "error" };

@@ -16,12 +16,24 @@ import {
   DEFAULT_MUTATION_CONCURRENCY,
   parseMutationConcurrency,
 } from "./mutation-concurrency.mts";
+import {
+  buildStrykerJsConfig,
+  dotNetConfigPath,
+  renderDotNetConfig,
+  renderStrykerJsConfigModule,
+  selectTestFiles,
+  STRYKER_CORE_SCRIPT,
+  STRYKER_GENERATED_CONFIG_PATH,
+} from "./mutation-stryker-config.mts";
 
 /** Fixed shell path for coverage and dry-run commands. */
 export const SHELL_PATH = "/bin/sh";
 
 /** Fixed bash path for pipefail-protected StrykerJS teeing. */
 export const BASH_PATH = "/bin/bash";
+
+/** Fixed git path for tap test selection. */
+export const GIT_PATH = "/usr/bin/git";
 
 /** Injected effects for the full audit and dry-run entry points. */
 export interface MutationAuditEnvironment {
@@ -64,14 +76,6 @@ export function mutationAuditUsage(): string {
 function shellQuote(value: string): string {
   const escapedSingleQuote = String.raw`'\''`;
   return `'${value.replaceAll("'", escapedSingleQuote)}'`;
-}
-
-/** Append configured StrykerJS arguments to a command string. */
-function appendShellArgs(command: string, args: readonly string[]): string {
-  if (args.length === 0) {
-    return command;
-  }
-  return `${command} ${args.map(shellQuote).join(" ")}`;
 }
 
 function parseAuditArgs(
@@ -162,12 +166,14 @@ function runDotNetTargets(
   }
   for (const target of targets) {
     environment.stdout.write(`Running ${target.name} Stryker.NET audit...\n`);
+    const configPath = repoPath(environment.root, dotNetConfigPath(target));
+    environment.writeFile(configPath, renderDotNetConfig(target.strykerConfig));
     const result = environment.runner(
       "dotnet",
       [
         "stryker",
         "--config-file",
-        repoPath(environment.root, target.configPath),
+        configPath,
         "--output",
         repoPath(
           environment.root,
@@ -196,12 +202,83 @@ function runDotNetTargets(
   return 0;
 }
 
-function shellCommandForAudit(
+type StrykerConfigPathResult =
+  | { readonly kind: "ok"; readonly path: string }
+  | { readonly kind: "error"; readonly status: number };
+
+type TestSelectionResult =
+  | { readonly kind: "ok"; readonly files: readonly string[] }
+  | { readonly kind: "error"; readonly status: number };
+
+function selectTapTestFiles(
   environment: MutationAuditEnvironment,
   stryker: NonNullable<MutationConfig["stryker"]>,
+): TestSelectionResult {
+  const result = environment.runner(
+    GIT_PATH,
+    [
+      "ls-files",
+      "-co",
+      "--exclude-standard",
+      ...(stryker.testGlobs as readonly string[]),
+    ],
+    {
+      cwd: environment.root,
+      env: environment.env,
+      stream: false,
+    },
+  );
+  if (result.status !== 0) {
+    environment.stderr.write(commandFailureMessage("git ls-files", result));
+    return { kind: "error", status: result.status };
+  }
+  const excluded = new Set(Object.keys(stryker.excludedTests ?? {}));
+  return { kind: "ok", files: selectTestFiles(result.stdout, excluded) };
+}
+
+function writeGeneratedStrykerConfig(
+  environment: MutationAuditEnvironment,
+  stryker: NonNullable<MutationConfig["stryker"]>,
+  concurrency: number,
+): StrykerConfigPathResult {
+  let testFiles: readonly string[] = [];
+  if (stryker.runner === "tap") {
+    const selection = selectTapTestFiles(environment, stryker);
+    if (selection.kind === "error") {
+      return selection;
+    }
+    testFiles = selection.files;
+  }
+  const config = buildStrykerJsConfig(stryker, {
+    root: environment.root,
+    concurrency,
+    testFiles,
+  });
+  const path = repoPath(environment.root, STRYKER_GENERATED_CONFIG_PATH);
+  environment.writeFile(path, renderStrykerJsConfigModule(config));
+  return { kind: "ok", path };
+}
+
+function strykerCommandLine(
+  root: string,
+  configPath: string,
   extraArgs: readonly string[],
 ): string {
-  const command = appendShellArgs(stryker.command, extraArgs);
+  return [
+    "node",
+    shellQuote(repoPath(root, STRYKER_CORE_SCRIPT)),
+    "run",
+    shellQuote(configPath),
+    ...extraArgs.map(shellQuote),
+  ].join(" ");
+}
+
+function shellCommandForAudit(
+  environment: MutationAuditEnvironment,
+  configPath: string,
+  extraArgs: readonly string[],
+): string {
+  const command = strykerCommandLine(environment.root, configPath, extraArgs);
   const logPath = repoPath(environment.root, ".mutation-testing/run.log");
   return `${command} 2>&1 | tee ${shellQuote(logPath)}`;
 }
@@ -212,13 +289,21 @@ function runStrykerStep(
   concurrency: number,
   extraArgs: readonly string[],
 ): number {
+  const generated = writeGeneratedStrykerConfig(
+    environment,
+    stryker,
+    concurrency,
+  );
+  if (generated.kind === "error") {
+    return generated.status;
+  }
   const result = environment.runner(
     BASH_PATH,
     [
       "-o",
       "pipefail",
       "-c",
-      shellCommandForAudit(environment, stryker, extraArgs),
+      shellCommandForAudit(environment, generated.path, extraArgs),
     ],
     {
       cwd: strykerCwd(environment.root, stryker.cwd),
@@ -309,7 +394,7 @@ export function runMutationAuditCli(
                 environment,
                 stryker,
                 concurrency.concurrency,
-                command.force ? stryker.forceArgs : [],
+                command.force ? ["--force"] : [],
               ),
           },
         ]),
@@ -378,7 +463,18 @@ export function runMutationDryCli(
     environment.stderr.write(`${concurrency.message}\n`);
     return 2;
   }
-  const shellCommand = appendShellArgs(stryker.command, stryker.dryArgs);
+  environment.mkdir(repoPath(environment.root, ".mutation-testing"));
+  const generated = writeGeneratedStrykerConfig(
+    environment,
+    stryker,
+    concurrency.concurrency,
+  );
+  if (generated.kind === "error") {
+    return generated.status;
+  }
+  const shellCommand = strykerCommandLine(environment.root, generated.path, [
+    "--dryRunOnly",
+  ]);
   const result = environment.runner(SHELL_PATH, ["-c", shellCommand], {
     cwd: strykerCwd(environment.root, stryker.cwd),
     env: {

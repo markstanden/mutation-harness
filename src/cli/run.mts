@@ -21,6 +21,7 @@ import {
   parseMutationConfigText,
   type MutationConfig,
 } from "../core/mutation-config.mts";
+import { validateMutationConfigReferences } from "../core/mutation-config-references.mts";
 
 /** Default consumer config path from the repository root. */
 export const DEFAULT_CONFIG_PATH =
@@ -47,6 +48,12 @@ const CONFIG_COMMANDS: ReadonlySet<string> = new Set([
   "dry",
   "summary",
   "baseline",
+]);
+
+const REFERENCE_VALIDATED_COMMANDS: ReadonlySet<string> = new Set([
+  "validate-config",
+  "audit",
+  "dry",
 ]);
 
 function isConfigCommand(value: string): value is ConfigCommand {
@@ -322,6 +329,16 @@ export function runCli(argv: readonly string[], ports: CliPorts): number {
   const loaded = loadConfig(ports, configPath);
   if (loaded.kind === "error") {
     return fail(ports, loaded.message);
+  }
+  if (REFERENCE_VALIDATED_COMMANDS.has(subcommand)) {
+    const referenceError = validateMutationConfigReferences(loaded.config, {
+      root,
+      exists: (path) => ports.fs.exists(path),
+      readFile: (path) => ports.fs.readFile(path),
+    });
+    if (referenceError !== null) {
+      return fail(ports, referenceError);
+    }
   }
   return dispatchConfigCommand(
     subcommand,

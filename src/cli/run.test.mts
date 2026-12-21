@@ -15,14 +15,13 @@ import type {
 import { cliUsage, runCli, type CliPorts } from "./run.mts";
 
 const CONFIG_JSON = JSON.stringify({
-  schemaVersion: 1,
+  schemaVersion: 2,
   coverage: { command: "npm run test:coverage" },
   stryker: {
     cwd: ".",
-    command: "stryker run",
-    report: ".mutation-testing/report.json",
-    forceArgs: ["--force"],
-    dryArgs: ["--dryRunOnly"],
+    runner: "tap",
+    testGlobs: ["tests/**/*.test.ts"],
+    mutate: ["src/**/*.ts"],
   },
 });
 
@@ -50,6 +49,7 @@ interface Call {
 function fakePorts({
   cwd = "/repo",
   files = {
+    "/repo": "",
     "/repo/tools/mutation/mutation-harness.config.json": CONFIG_JSON,
     "/repo/tools/mutation/custom.json": CONFIG_JSON,
     "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
@@ -335,7 +335,7 @@ test("runCli rejects an invalid config schema before audit effects", () => {
   const fake = fakePorts({
     files: {
       "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify({
-        schemaVersion: 2,
+        schemaVersion: 1,
       }),
     },
   });
@@ -348,8 +348,33 @@ test("runCli rejects an invalid config schema before audit effects", () => {
   assert.equal(fake.calls.length, 0);
   assert.equal(
     fake.stderr.join(""),
-    "unsupported mutation config schemaVersion: 2 (expected 1)\n",
+    "unsupported mutation config schemaVersion: 1 (expected 2)\n",
   );
+});
+
+test("runCli validate-config reports a missing repo reference", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify({
+        schemaVersion: 2,
+        stryker: {
+          cwd: "missing",
+          runner: "tap",
+          testGlobs: ["tests/**/*.test.ts"],
+          mutate: ["src/**/*.ts"],
+        },
+      }),
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(fake.stderr.join(""), "missing stryker.cwd path missing\n");
 });
 
 test("runCli audit wires config, concurrency env and force flag into the audit", () => {
@@ -365,9 +390,9 @@ test("runCli audit wires config, concurrency env and force flag into the audit",
   assert.equal(status, 0);
   assert.deepEqual(
     fake.calls.map((call) => call.command),
-    ["/bin/sh", "/bin/bash"],
+    ["/bin/sh", "/usr/bin/git", "/bin/bash"],
   );
-  const bash = fake.calls[1];
+  const bash = fake.calls[2];
   assert.match(String(bash?.args[3]), /'--force'/u);
   assert.equal(bash?.options?.env?.MUTATION_CONCURRENCY, "8");
 });
@@ -381,7 +406,7 @@ test("runCli audit accepts the short force flag", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.match(String(fake.calls[1]?.args[3]), /'--force'/u);
+  assert.match(String(fake.calls[2]?.args[3]), /'--force'/u);
 });
 
 test("runCli audit returns invalid concurrency as exit two", () => {
@@ -399,7 +424,7 @@ test("runCli audit returns invalid concurrency as exit two", () => {
   assert.match(fake.stderr.join(""), /got: 0\n$/u);
 });
 
-test("runCli dry runs only the dry command", () => {
+test("runCli dry runs only the generated dry command", () => {
   // Arrange
   const fake = fakePorts();
 
@@ -408,8 +433,12 @@ test("runCli dry runs only the dry command", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(fake.calls.length, 1);
-  assert.deepEqual(fake.calls[0]?.args, ["-c", "stryker run '--dryRunOnly'"]);
+  assert.deepEqual(
+    fake.calls.map((call) => call.command),
+    ["/usr/bin/git", "/bin/sh"],
+  );
+  const dry = fake.calls[1];
+  assert.match(String(dry?.args[1]), /'--dryRunOnly'$/u);
 });
 
 test("runCli summary writes summary files through injected fs", () => {
