@@ -28,10 +28,18 @@ const VITEST_STRYKER: MutationConfigStryker = {
   mutate: ["src/**/*.ts"],
 };
 
-test("compareCodeUnits orders strings in codepoint order", () => {
+test("compareCodeUnits returns negative when left orders before right", () => {
   // Act & Assert
   assert.equal(compareCodeUnits("a", "b"), -1);
+});
+
+test("compareCodeUnits returns positive when left orders after right", () => {
+  // Act & Assert
   assert.equal(compareCodeUnits("b", "a"), 1);
+});
+
+test("compareCodeUnits returns zero for equal strings", () => {
+  // Act & Assert
   assert.equal(compareCodeUnits("a", "a"), 0);
 });
 
