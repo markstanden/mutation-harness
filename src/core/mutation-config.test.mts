@@ -409,6 +409,12 @@ const INVALID_CONFIG_CASES = [
       "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
+    scenario: "a tap config with blank testGlobs entry",
+    input: withSetup({ stryker: { ...TAP, testGlobs: [" "] } }),
+    fragment:
+      "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
+  },
+  {
     scenario: "a vitest config with testGlobs",
     input: withSetup({ stryker: { ...VITEST, testGlobs: ["*.test.ts"] } }),
     fragment:
@@ -439,6 +445,12 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "empty mutate",
     input: withSetup({ stryker: { ...TAP, mutate: [] } }),
+    fragment:
+      "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
+  },
+  {
+    scenario: "blank mutate entry",
+    input: withSetup({ stryker: { ...TAP, mutate: ["src/**", " "] } }),
     fragment:
       "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
   },
@@ -600,7 +612,7 @@ test("selectMutationSetup reads the default setup and shared sections", () => {
   });
 });
 
-test("selectMutationSetup selects a named setup without shared sections", () => {
+test("selectMutationSetup selects the default setup without shared sections", () => {
   // Arrange
   const parsed = parseMutationConfig({
     schemaVersion: 3,
@@ -662,6 +674,30 @@ test("selectMutationSetup rejects an unknown setup name", () => {
     message: "unknown mutation setup: missing",
   });
 });
+
+// Why not use property here: fixed inherited Object property names pin setup lookup collisions, not a generated domain.
+for (const name of ["constructor", "__proto__", "toString"]) {
+  test(`selectMutationSetup rejects inherited setup name ${name}`, () => {
+    // Arrange
+    const parsed = parseMutationConfig({
+      schemaVersion: 3,
+      setups: { default: {} },
+    });
+    assert.equal(parsed.kind, "ok");
+    if (parsed.kind !== "ok") {
+      return;
+    }
+
+    // Act
+    const selected = selectMutationSetup(parsed.config, name);
+
+    // Assert
+    assert.deepEqual(selected, {
+      kind: "error",
+      message: `unknown mutation setup: ${name}`,
+    });
+  });
+}
 
 test("parseMutationConfigText parses valid JSON config", () => {
   // Act & Assert

@@ -185,6 +185,22 @@ function fakeEnvironment({
   };
 }
 
+test("mutationAuditUsage lists --setup for audit", () => {
+  // Act & Assert
+  assert.match(
+    mutationAuditUsage(),
+    /mutation-harness audit \[--force\] \[--config <path>\] \[--setup <name>\]/u,
+  );
+});
+
+test("mutationAuditUsage lists --setup for dry", () => {
+  // Act & Assert
+  assert.match(
+    mutationAuditUsage(),
+    /mutation-harness dry \[--config <path>\] \[--setup <name>\]/u,
+  );
+});
+
 for (const arg of ["--help", "-h"]) {
   test(`runMutationAuditCli ${arg} prints usage without effects`, () => {
     // Arrange

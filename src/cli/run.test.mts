@@ -683,13 +683,13 @@ test("runCli rejects an unknown --setup name", () => {
   assert.equal(fake.stderr.join(""), "unknown mutation setup: missing\n");
 });
 
-for (const args of [["--setup"], ["--setup="]]) {
-  test(`runCli rejects ${args[0]} without a name`, () => {
+for (const flag of ["--setup", "--setup="]) {
+  test(`runCli rejects ${flag} without a name`, () => {
     // Arrange
     const fake = fakePorts();
 
     // Act
-    const status = runCli(["validate-config", ...args], fake.ports);
+    const status = runCli(["validate-config", flag], fake.ports);
 
     // Assert
     assert.equal(status, 2);

@@ -142,7 +142,9 @@ and podman/docker.
 `--config` defaults to `tools/mutation/mutation-harness.config.json`;
 `--setup` defaults to `default`. `validate-config` without `--setup` checks
 every setup and fails on the first unknown name, bad reference or coverage
-mismatch (named failures are prefixed `setup <name>: `). The host
+mismatch. Parse errors name the validating setup path (`setups.<name>: ...`);
+reference and coverage failures from `validate-config` name the selected setup
+(`setup <name>: ...`). The host
 launcher reads the image pin from the config (rejecting a missing/malformed
 config or present non-string/blank/mutable pin), checks the container engine
 (podman preferred, docker fallback), validates `MUTATION_CONCURRENCY`, derives

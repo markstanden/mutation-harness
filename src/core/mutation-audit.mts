@@ -68,8 +68,8 @@ export interface MutationAuditEnvironment {
 /** The audit subcommand usage text. */
 export function mutationAuditUsage(): string {
   return (
-    `usage: mutation-harness audit [--force] [--config <path>]\n` +
-    `       mutation-harness dry [--config <path>]\n` +
+    `usage: mutation-harness audit [--force] [--config <path>] [--setup <name>]\n` +
+    `       mutation-harness dry [--config <path>] [--setup <name>]\n` +
     `MUTATION_CONCURRENCY sets Stryker workers (default ${DEFAULT_MUTATION_CONCURRENCY}).\n`
   );
 }

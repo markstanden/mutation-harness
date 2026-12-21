@@ -672,7 +672,9 @@ export function selectMutationSetup(
   config: MutationHarnessConfig,
   name = "default",
 ): MutationConfigResult {
-  const setup = config.setups[name];
+  const setup = Object.hasOwn(config.setups, name)
+    ? config.setups[name]
+    : undefined;
   if (setup === undefined) {
     return { kind: "error", message: `unknown mutation setup: ${name}` };
   }

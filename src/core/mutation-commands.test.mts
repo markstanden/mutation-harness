@@ -203,6 +203,23 @@ test("runCoverage runs the configured command from the repo root and copies lcov
   ]);
 });
 
+test("runCoverage copies lcov into the named setup artefact directory", () => {
+  // Arrange
+  const { io, calls } = coverageHarness({ ...CONFIG, setup: "trial" });
+
+  // Act
+  const status = runCoverage(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(calls, [
+    "run npm run test:coverage /repo",
+    "exists /repo/coverage/lcov.info",
+    "mkdir /repo/.mutation-testing/trial",
+    "copy /repo/coverage/lcov.info /repo/.mutation-testing/trial/lcov.info",
+  ]);
+});
+
 test("runCoverage rejects a config without a coverage command", () => {
   // Arrange
   const { io, calls } = coverageHarness({ schemaVersion: 3, setup: "default" });
@@ -264,6 +281,35 @@ test("runSummary writes summary markdown and survivor ledger for a configured sc
   ]);
   assert.match(
     writes.get("/repo/.mutation-testing/summary/survivors.csv") ?? "",
+    /src\/core\/a\.mts/u,
+  );
+  assert.match(logs[0] ?? "", /^total=1 killed=0/u);
+});
+
+test("runSummary reads and writes within the named setup artefact directory", () => {
+  // Arrange
+  const { io, writes, logs, mkdirs } = reportHarness({
+    config: { ...CONFIG, setup: "trial" },
+    files: {
+      ".mutation-testing/trial/report.json": REPORT,
+      ".mutation-testing/trial/lcov.info":
+        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/run.log": "net 42.5 ms",
+    },
+  });
+
+  // Act
+  const status = runSummary(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(mkdirs, ["/repo/.mutation-testing/trial/summary"]);
+  assert.deepEqual([...writes.keys()].sort(), [
+    "/repo/.mutation-testing/trial/summary/module-summary.md",
+    "/repo/.mutation-testing/trial/summary/survivors.csv",
+  ]);
+  assert.match(
+    writes.get("/repo/.mutation-testing/trial/summary/survivors.csv") ?? "",
     /src\/core\/a\.mts/u,
   );
   assert.match(logs[0] ?? "", /^total=1 killed=0/u);
@@ -496,6 +542,36 @@ test("runBaseline renders .NET targets and the script audit and writes BASELINE.
   assert.match(markdown, /## Script audit/u);
   assert.match(markdown, /Dry-run net:\*\* 43 ms/u);
   assert.deepEqual(logs, ["wrote /repo/tools/mutation/BASELINE.md"]);
+});
+
+test("runBaseline reads and writes within the named setup artefact directory", () => {
+  // Arrange
+  const { io, writes, logs } = reportHarness({
+    config: { ...CONFIG, setup: "trial" },
+    files: {
+      ".mutation-testing/trial/report.json": REPORT,
+      ".mutation-testing/trial/lcov.info":
+        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/core/reports/mutation-report.json":
+        DOTNET_REPORT,
+      ".mutation-testing/trial/run.log": "net 42.5 ms",
+    },
+  });
+
+  // Act
+  const status = runBaseline(io);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.deepEqual(
+    [...writes.keys()],
+    ["/repo/.mutation-testing/trial/BASELINE.md"],
+  );
+  const markdown =
+    writes.get("/repo/.mutation-testing/trial/BASELINE.md") ?? "";
+  assert.match(markdown, /\| Core\s+\|/u);
+  assert.match(markdown, /## Script audit/u);
+  assert.deepEqual(logs, ["wrote /repo/.mutation-testing/trial/BASELINE.md"]);
 });
 
 test("runBaseline works for a .NET-only config without lcov or run log", () => {
