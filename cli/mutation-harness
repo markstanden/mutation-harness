@@ -430,7 +430,7 @@ cmd_audit_like() {
 		"--cpus=${CONCURRENCY}"
 		"--memory=${CONCURRENCY}g"
 		"--memory-swap=${CONCURRENCY}g"
-		"--pids-limit=$((CONCURRENCY * 128))"
+		"--pids-limit=$((CONCURRENCY * 512))"
 		-v "${root}:/work:rw"
 		-v "${host_tmp}:${AUDIT_TMP}:rw"
 		-w /work
