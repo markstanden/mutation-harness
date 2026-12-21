@@ -20,7 +20,7 @@ set -euo pipefail
 
 # The sha256 of cli/mutation-harness as committed alongside this file. A
 # launcher edit must update this constant in the same commit.
-LAUNCHER_SHA256="6d073d59bc39cddae67cca5d0fdae106e35132cab1a2cd581a502ba6286682d8"
+LAUNCHER_SHA256="46d44fc943d85611d45db6f428275e8350d68a58d700dce68251e7ad28cdb6c3"
 
 REPO_SLUG="markstanden/mutation-harness"
 REPO_URL="https://github.com/${REPO_SLUG}.git"
