@@ -48,6 +48,20 @@ function withDefault<T>(value: T | undefined, fallback: T): T {
 }
 
 /**
+ * Compare strings in codepoint order, independent of host locale.
+ *
+ * @param left Left-hand string.
+ * @param right Right-hand string.
+ * @returns Negative, zero or positive ordering value.
+ */
+export function compareCodeUnits(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  return left > right ? 1 : 0;
+}
+
+/**
  * Select tap test files from `git ls-files` output: trim paths, drop blanks
  * and named exclusions, and sort in codepoint order.
  *
@@ -63,7 +77,7 @@ export function selectTestFiles(
     .split("\n")
     .map((file) => file.trim())
     .filter((file) => file.length > 0 && !excludedTests.has(file))
-    .sort();
+    .sort(compareCodeUnits);
 }
 
 /** Context needed to generate one StrykerJS config object. */

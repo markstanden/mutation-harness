@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { MutationConfigStryker } from "./mutation-config.mts";
 import {
   buildStrykerJsConfig,
+  compareCodeUnits,
   dotNetConfigPath,
   renderDotNetConfig,
   renderStrykerJsConfigModule,
@@ -26,6 +27,13 @@ const VITEST_STRYKER: MutationConfigStryker = {
   vitestConfigFile: "frontend/vitest.config.ts",
   mutate: ["src/**/*.ts"],
 };
+
+test("compareCodeUnits orders strings in codepoint order", () => {
+  // Act & Assert
+  assert.equal(compareCodeUnits("a", "b"), -1);
+  assert.equal(compareCodeUnits("b", "a"), 1);
+  assert.equal(compareCodeUnits("a", "a"), 0);
+});
 
 test("selectTestFiles trims paths, drops blanks and exclusions and sorts in codepoint order", () => {
   // Arrange
