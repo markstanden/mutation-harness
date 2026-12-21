@@ -97,6 +97,20 @@ test("parseMutationConfig accepts partial thresholds including an explicit null 
   assert.deepEqual(result, { kind: "ok", config: input });
 });
 
+test("parseMutationConfig accepts thresholds that omit break", () => {
+  // Arrange
+  const input = {
+    schemaVersion: 2,
+    stryker: { ...TAP, thresholds: { high: 95, low: 10 } },
+  };
+
+  // Act
+  const result = parseMutationConfig(input);
+
+  // Assert
+  assert.deepEqual(result, { kind: "ok", config: input });
+});
+
 // Why not use property here: fixed schema boundary cases, not a numeric or string range law.
 const INVALID_CONFIG_CASES = [
   {

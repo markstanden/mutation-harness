@@ -31,8 +31,20 @@ export const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
   "**/node_modules/**",
 ];
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function absoluteRepoPath(root: string, relativePath: string): string {
-  return `${root.replace(/\/+$/u, "")}/${relativePath}`;
+  return `${stripTrailingSlashes(root)}/${relativePath}`;
+}
+
+function withDefault<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value;
 }
 
 /**
@@ -51,12 +63,7 @@ export function selectTestFiles(
     .split("\n")
     .map((file) => file.trim())
     .filter((file) => file.length > 0 && !excludedTests.has(file))
-    .sort((left, right) => {
-      if (left < right) {
-        return -1;
-      }
-      return left > right ? 1 : 0;
-    });
+    .sort();
 }
 
 /** Context needed to generate one StrykerJS config object. */
@@ -67,6 +74,45 @@ export interface StrykerJsConfigContext {
   readonly concurrency: number;
   /** Tap test files selected from git; ignored for Vitest. */
   readonly testFiles: readonly string[];
+}
+
+function runnerConfig(
+  stryker: MutationConfigStryker,
+  context: StrykerJsConfigContext,
+): Record<string, unknown> {
+  if (stryker.runner === "tap") {
+    return { tap: { testFiles: [...context.testFiles] } };
+  }
+  return {
+    vitest: {
+      configFile: absoluteRepoPath(
+        context.root,
+        stryker.vitestConfigFile as string,
+      ),
+    },
+  };
+}
+
+function resolvedThresholds(
+  stryker: MutationConfigStryker,
+): Record<string, number | null> {
+  const thresholds = stryker.thresholds;
+  const breakThreshold =
+    thresholds?.break === undefined ? null : thresholds.break;
+  return {
+    high: thresholds?.high ?? 100,
+    low: thresholds?.low ?? 0,
+    break: breakThreshold,
+  };
+}
+
+function ignorePatternsFor(stryker: MutationConfigStryker): string[] {
+  return [
+    ...new Set([
+      ...DEFAULT_IGNORE_PATTERNS,
+      ...withDefault(stryker.ignorePatterns, []),
+    ]),
+  ];
 }
 
 /**
@@ -80,34 +126,21 @@ export function buildStrykerJsConfig(
   stryker: MutationConfigStryker,
   context: StrykerJsConfigContext,
 ): Record<string, unknown> {
-  const thresholds = {
-    high: stryker.thresholds?.high ?? 100,
-    low: stryker.thresholds?.low ?? 0,
-    break:
-      stryker.thresholds?.break === undefined ? null : stryker.thresholds.break,
-  };
   return {
     testRunner: stryker.runner,
-    ...(stryker.runner === "tap"
-      ? { tap: { testFiles: [...context.testFiles] } }
-      : {
-          vitest: {
-            configFile: absoluteRepoPath(
-              context.root,
-              stryker.vitestConfigFile as string,
-            ),
-          },
-        }),
+    ...runnerConfig(stryker, context),
     mutate: [...stryker.mutate],
     coverageAnalysis: "perTest",
     reporters: ["json", "clear-text"],
     concurrency: context.concurrency,
-    timeoutMS: stryker.timeoutMS ?? DEFAULT_TIMEOUT_MS,
-    timeoutFactor: stryker.timeoutFactor ?? DEFAULT_TIMEOUT_FACTOR,
-    dryRunTimeoutMinutes:
-      stryker.dryRunTimeoutMinutes ?? DEFAULT_DRY_RUN_TIMEOUT_MINUTES,
-    thresholds,
-    incremental: stryker.incremental ?? false,
+    timeoutMS: withDefault(stryker.timeoutMS, DEFAULT_TIMEOUT_MS),
+    timeoutFactor: withDefault(stryker.timeoutFactor, DEFAULT_TIMEOUT_FACTOR),
+    dryRunTimeoutMinutes: withDefault(
+      stryker.dryRunTimeoutMinutes,
+      DEFAULT_DRY_RUN_TIMEOUT_MINUTES,
+    ),
+    thresholds: resolvedThresholds(stryker),
+    incremental: withDefault(stryker.incremental, false),
     incrementalFile: absoluteRepoPath(
       context.root,
       ".mutation-testing/incremental.json",
@@ -116,12 +149,7 @@ export function buildStrykerJsConfig(
       fileName: absoluteRepoPath(context.root, STRYKER_REPORT_PATH),
     },
     tempDirName: absoluteRepoPath(context.root, ".mutation-testing/sandbox"),
-    ignorePatterns: [
-      ...new Set([
-        ...DEFAULT_IGNORE_PATTERNS,
-        ...(stryker.ignorePatterns ?? []),
-      ]),
-    ],
+    ignorePatterns: ignorePatternsFor(stryker),
   };
 }
 
@@ -136,13 +164,13 @@ export function renderStrykerJsConfigModule(config: unknown): string {
 }
 
 /**
- * Repo-relative generated Stryker.NET config path for a target.
+ * Repo-relative generated Stryker.NET config path for a target name.
  *
- * @param target The target name.
+ * @param name The target name.
  * @returns Repo-relative path under `.mutation-testing/`.
  */
-export function dotNetConfigPath(target: { readonly name: string }): string {
-  return `.mutation-testing/stryker-${target.name.toLowerCase()}.json`;
+export function dotNetConfigPath(name: string): string {
+  return `.mutation-testing/stryker-${name.toLowerCase()}.json`;
 }
 
 /**

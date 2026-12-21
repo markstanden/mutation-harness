@@ -151,10 +151,7 @@ test("renderStrykerJsConfigModule renders one generated ESM default export", () 
 
 test("dotNetConfigPath places a lowercased target config under the artefact directory", () => {
   // Act & Assert
-  assert.equal(
-    dotNetConfigPath({ name: "Core" }),
-    ".mutation-testing/stryker-core.json",
-  );
+  assert.equal(dotNetConfigPath("Core"), ".mutation-testing/stryker-core.json");
 });
 
 test("renderDotNetConfig renders pretty JSON with a trailing newline", () => {

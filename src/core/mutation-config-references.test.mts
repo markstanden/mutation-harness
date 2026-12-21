@@ -34,6 +34,7 @@ const DEFINED = JSON.stringify({
 });
 
 function fakeIo({
+  root = "/repo",
   files = {
     "/repo": "",
     "/repo/frontend": "",
@@ -43,11 +44,12 @@ function fakeIo({
   } as Record<string, string>,
   readThrows = false,
 }: {
+  root?: string;
   files?: Record<string, string>;
   readThrows?: boolean;
 } = {}): MutationReferenceIo {
   return {
-    root: "/repo",
+    root,
     exists: (path) => Object.hasOwn(files, path),
     readFile: (path) => {
       if (readThrows) {
@@ -266,3 +268,52 @@ test("validateMutationConfigReferences reports an unreadable .defined.json", () 
   // Assert
   assert.equal(message, "invalid .defined.json: Error: denied");
 });
+
+test("validateMutationConfigReferences accepts a root path with trailing slashes", () => {
+  // Arrange
+  const io = fakeIo({
+    root: "/repo/",
+    files: {
+      "/repo/frontend": "",
+      "/repo/frontend/vitest.config.ts": "",
+      "/repo/tests/Core.Tests": "",
+    },
+  });
+
+  // Act & Assert
+  assert.equal(validateMutationConfigReferences(CONFIG, io), null);
+});
+
+// Why not use property here: fixed malformed .defined.json shapes covering each defensive guard.
+const MALFORMED_DEFINED_CASES = [
+  { scenario: "null", content: "null" },
+  { scenario: "an array", content: "[]" },
+  { scenario: "missing coverage", content: "{}" },
+  { scenario: "null coverage", content: '{"coverage":null}' },
+  { scenario: "null node coverage", content: '{"coverage":{"node":null}}' },
+  { scenario: "missing node command", content: '{"coverage":{"node":{}}}' },
+];
+
+for (const row of MALFORMED_DEFINED_CASES) {
+  test(`validateMutationConfigReferences rejects .defined.json with ${row.scenario}`, () => {
+    // Arrange
+    const io = fakeIo({
+      files: {
+        "/repo": "",
+        "/repo/frontend": "",
+        "/repo/frontend/vitest.config.ts": "",
+        "/repo/tests/Core.Tests": "",
+        "/repo/.defined.json": row.content,
+      },
+    });
+
+    // Act
+    const message = validateMutationConfigReferences(CONFIG, io);
+
+    // Assert
+    assert.equal(
+      message,
+      "coverage.command must match .defined.json coverage.node.command",
+    );
+  });
+}

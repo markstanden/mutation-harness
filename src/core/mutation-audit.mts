@@ -166,7 +166,10 @@ function runDotNetTargets(
   }
   for (const target of targets) {
     environment.stdout.write(`Running ${target.name} Stryker.NET audit...\n`);
-    const configPath = repoPath(environment.root, dotNetConfigPath(target));
+    const configPath = repoPath(
+      environment.root,
+      dotNetConfigPath(target.name),
+    );
     environment.writeFile(configPath, renderDotNetConfig(target.strykerConfig));
     const result = environment.runner(
       "dotnet",

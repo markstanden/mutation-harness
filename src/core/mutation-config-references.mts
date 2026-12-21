@@ -14,6 +14,14 @@ export interface MutationReferenceIo {
   readonly readFile: (path: string) => string;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function isRepoRelative(path: string): boolean {
   return !path.startsWith("/") && !path.split("/").includes("..");
 }
@@ -22,7 +30,7 @@ function repoPath(root: string, relativePath: string): string {
   if (relativePath === ".") {
     return root;
   }
-  return `${root.replace(/\/+$/u, "")}/${relativePath}`;
+  return `${stripTrailingSlashes(root)}/${relativePath}`;
 }
 
 function missingPath(
@@ -38,6 +46,21 @@ function missingPath(
     return missingMessage;
   }
   return null;
+}
+
+function definedCoverageCommand(defined: unknown): unknown {
+  if (typeof defined !== "object" || defined === null) {
+    return undefined;
+  }
+  const coverage = (defined as Record<string, unknown>).coverage;
+  if (typeof coverage !== "object" || coverage === null) {
+    return undefined;
+  }
+  const node = (coverage as Record<string, unknown>).node;
+  if (typeof node !== "object" || node === null) {
+    return undefined;
+  }
+  return (node as Record<string, unknown>).command;
 }
 
 function coverageAlignmentError(
@@ -57,19 +80,54 @@ function coverageAlignmentError(
   } catch (cause) {
     return `invalid .defined.json: ${String(cause)}`;
   }
-  const nodeCoverage =
-    typeof defined === "object" && defined !== null
-      ? (defined as Record<string, unknown>).coverage
-      : undefined;
-  const nodeCommand =
-    typeof nodeCoverage === "object" && nodeCoverage !== null
-      ? (
-          (nodeCoverage as Record<string, unknown>).node as
-            Record<string, unknown> | undefined
-        )?.command
-      : undefined;
-  if (nodeCommand !== config.coverage.command) {
+  if (definedCoverageCommand(defined) !== config.coverage.command) {
     return "coverage.command must match .defined.json coverage.node.command";
+  }
+  return null;
+}
+
+function strykerReferenceError(
+  config: MutationConfig,
+  io: MutationReferenceIo,
+): string | null {
+  const stryker = config.stryker;
+  if (stryker === undefined) {
+    return null;
+  }
+  const cwdError = missingPath(
+    io,
+    stryker.cwd,
+    "stryker.cwd",
+    `missing stryker.cwd path ${stryker.cwd}`,
+  );
+  if (cwdError !== null) {
+    return cwdError;
+  }
+  if (stryker.vitestConfigFile === undefined) {
+    return null;
+  }
+  return missingPath(
+    io,
+    stryker.vitestConfigFile,
+    "stryker.vitestConfigFile",
+    `missing vitest config file ${stryker.vitestConfigFile}`,
+  );
+}
+
+function dotNetReferenceError(
+  config: MutationConfig,
+  io: MutationReferenceIo,
+): string | null {
+  for (const [index, target] of (config.dotnet ?? []).entries()) {
+    const targetError = missingPath(
+      io,
+      target.testProjectDir,
+      `dotnet[${index}].testProjectDir`,
+      `missing dotnet testProjectDir ${target.testProjectDir}`,
+    );
+    if (targetError !== null) {
+      return targetError;
+    }
   }
   return null;
 }
@@ -89,38 +147,9 @@ export function validateMutationConfigReferences(
   if (coverageError !== null) {
     return coverageError;
   }
-  if (config.stryker !== undefined) {
-    const cwdError = missingPath(
-      io,
-      config.stryker.cwd,
-      "stryker.cwd",
-      `missing stryker.cwd path ${config.stryker.cwd}`,
-    );
-    if (cwdError !== null) {
-      return cwdError;
-    }
-    if (config.stryker.vitestConfigFile !== undefined) {
-      const vitestError = missingPath(
-        io,
-        config.stryker.vitestConfigFile,
-        "stryker.vitestConfigFile",
-        `missing vitest config file ${config.stryker.vitestConfigFile}`,
-      );
-      if (vitestError !== null) {
-        return vitestError;
-      }
-    }
+  const strykerError = strykerReferenceError(config, io);
+  if (strykerError !== null) {
+    return strykerError;
   }
-  for (const [index, target] of (config.dotnet ?? []).entries()) {
-    const targetError = missingPath(
-      io,
-      target.testProjectDir,
-      `dotnet[${index}].testProjectDir`,
-      `missing dotnet testProjectDir ${target.testProjectDir}`,
-    );
-    if (targetError !== null) {
-      return targetError;
-    }
-  }
-  return null;
+  return dotNetReferenceError(config, io);
 }

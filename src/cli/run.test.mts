@@ -377,6 +377,29 @@ test("runCli validate-config reports a missing repo reference", () => {
   assert.equal(fake.stderr.join(""), "missing stryker.cwd path missing\n");
 });
 
+test("runCli validate-config reports mismatched .defined.json coverage", () => {
+  // Arrange
+  const fake = fakePorts({
+    files: {
+      "/repo": "",
+      "/repo/tools/mutation/mutation-harness.config.json": CONFIG_JSON,
+      "/repo/.defined.json": JSON.stringify({
+        coverage: { node: { command: "npm test" } },
+      }),
+    },
+  });
+
+  // Act
+  const status = runCli(["validate-config"], fake.ports);
+
+  // Assert
+  assert.equal(status, 2);
+  assert.equal(
+    fake.stderr.join(""),
+    "coverage.command must match .defined.json coverage.node.command\n",
+  );
+});
+
 test("runCli audit wires config, concurrency env and force flag into the audit", () => {
   // Arrange
   const fake = fakePorts({
