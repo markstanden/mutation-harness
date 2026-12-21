@@ -420,7 +420,7 @@ test("host launcher audit applies default concurrency caps", (t) => {
   assert.equal(runArgs.includes("--cpus=4"), true);
   assert.equal(runArgs.includes("--memory=4g"), true);
   assert.equal(runArgs.includes("--memory-swap=4g"), true);
-  assert.equal(runArgs.includes("--pids-limit=512"), true);
+  assert.equal(runArgs.includes("--pids-limit=2048"), true);
   assert.equal(runArgs.includes("MUTATION_CONCURRENCY=4"), true);
 });
 
@@ -458,7 +458,7 @@ test("host launcher concurrency sixteen scales caps from the setting", (t) => {
   assert.equal(runArgs.includes("--cpus=16"), true);
   assert.equal(runArgs.includes("--memory=16g"), true);
   assert.equal(runArgs.includes("--memory-swap=16g"), true);
-  assert.equal(runArgs.includes("--pids-limit=2048"), true);
+  assert.equal(runArgs.includes("--pids-limit=8192"), true);
   assert.equal(runArgs.includes("MUTATION_CONCURRENCY=16"), true);
 });
 

@@ -149,8 +149,9 @@ The host
 launcher reads the image pin from the config (rejecting a missing/malformed
 config or present non-string/blank/mutable pin), checks the container engine
 (podman preferred, docker fallback), validates `MUTATION_CONCURRENCY`, derives
-caps (`N` CPUs, `${N}g` memory and swap, `N * 128` PIDs), mounts the repo at
-`/work:rw` and host `/var/tmp/mutation-audit` at `/mutation-tmp`, sets
+caps (`N` CPUs, `${N}g` memory and swap, `N * 512` PIDs to accommodate
+child-heavy tap suites), mounts the repo at `/work:rw` and host
+`/var/tmp/mutation-audit` at `/mutation-tmp`, sets
 `HOME=/tmp` and `TMPDIR=/mutation-tmp`, and runs as the invoking uid/gid with
 `--userns=keep-id` on podman. `audit` and `dry` default to a detached named
 container (`mutation-audit`, `-d`); `--foreground`/`-f` attaches with `--rm`.
