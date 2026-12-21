@@ -9,6 +9,10 @@ product dependency graph.
 - `defined comply` is the gate verdict; never weaken a check to reach green.
 - Keep engine logic pure in `src/core/` behind injected effects. Effect adapters
   live in `src/adapters/`; CLI wiring lives in `src/cli/`.
+- Every pull request bumps the `version` in `package.json` (semantic version,
+  patch at minimum), even when the change looks trivial. Releases are tagged
+  `vMAJOR.MINOR.PATCH` on the merged commit; the tag push publishes both images
+  as `:vX.Y.Z` plus the mutable `:latest` alias.
 - Container images must run as a non-root user and publish immutable semver
   release tags (`vMAJOR.MINOR.PATCH`) plus the mutable `:latest` alias on a
   release tag push; consumers pin a digest. The installed host launcher lives
