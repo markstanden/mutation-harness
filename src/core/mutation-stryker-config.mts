@@ -73,11 +73,14 @@ export function setupStrykerConfigPath(setup: string): string {
   return `${setupArtefactDir(setup)}/stryker.config.mjs`;
 }
 
+/** Repo-relative baseline directory: committed for default, isolated otherwise. */
+export function setupBaselineDir(setup: string): string {
+  return setup === "default" ? "tools/mutation" : setupArtefactDir(setup);
+}
+
 /** Repo-relative baseline path: committed only for default, isolated otherwise. */
 export function setupBaselinePath(setup: string): string {
-  return setup === "default"
-    ? "tools/mutation/BASELINE.md"
-    : `${setupArtefactDir(setup)}/BASELINE.md`;
+  return `${setupBaselineDir(setup)}/BASELINE.md`;
 }
 
 function stripTrailingSlashes(value: string): string {
@@ -243,6 +246,17 @@ export function dotNetConfigPath(setup: string, name: string): string {
 }
 
 /**
+ * Repo-relative Stryker.NET output directory for a setup and target.
+ *
+ * @param setup Selected setup name.
+ * @param name The .NET target name.
+ * @returns Repo-relative output directory under the setup's artefact dir.
+ */
+export function dotNetOutputDir(setup: string, name: string): string {
+  return `${setupArtefactDir(setup)}/${name.toLowerCase()}`;
+}
+
+/**
  * Repo-relative Stryker.NET JSON report path for a setup and target.
  *
  * @param setup Selected setup name.
@@ -250,7 +264,7 @@ export function dotNetConfigPath(setup: string, name: string): string {
  * @returns Repo-relative report path under the setup's artefact dir.
  */
 export function dotNetReportPath(setup: string, name: string): string {
-  return `${setupArtefactDir(setup)}/${name.toLowerCase()}/reports/mutation-report.json`;
+  return `${dotNetOutputDir(setup, name)}/reports/mutation-report.json`;
 }
 
 /**

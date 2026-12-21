@@ -5,6 +5,7 @@ import type { MutationConfig } from "./mutation-config.mts";
 import {
   dotNetReportPath,
   setupArtefactDir,
+  setupBaselineDir,
   setupBaselinePath,
   setupLcovPath,
   setupReportPath,
@@ -413,6 +414,7 @@ export function runBaseline(io: ReportIo): number {
       dryRunNetMs: dryRun.value,
     },
   );
+  io.mkdir(repoPath(io.root, setupBaselineDir(io.config.setup)));
   const outPath = repoPath(io.root, setupBaselinePath(io.config.setup));
   io.writeFile(outPath, markdown);
   io.log(`wrote ${outPath}`);

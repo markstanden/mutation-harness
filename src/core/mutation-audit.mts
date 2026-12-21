@@ -19,6 +19,7 @@ import {
 import {
   buildStrykerJsConfig,
   dotNetConfigPath,
+  dotNetOutputDir,
   renderDotNetConfig,
   renderStrykerJsConfigModule,
   selectTestFiles,
@@ -182,7 +183,7 @@ function runDotNetTargets(
         "--output",
         repoPath(
           environment.root,
-          `${setupArtefactDir(environment.config.setup)}/${target.name.toLowerCase()}`,
+          dotNetOutputDir(environment.config.setup, target.name),
         ),
         "--concurrency",
         String(concurrency),

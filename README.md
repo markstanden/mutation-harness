@@ -141,10 +141,11 @@ and podman/docker.
 
 `--config` defaults to `tools/mutation/mutation-harness.config.json`;
 `--setup` defaults to `default`. `validate-config` without `--setup` checks
-every setup and fails on the first unknown name, bad reference or coverage
-mismatch. Parse errors name the validating setup path (`setups.<name>: ...`);
-reference and coverage failures from `validate-config` name the selected setup
-(`setup <name>: ...`). The host
+every setup and fails on the first invalid setup definition, bad reference or
+coverage mismatch. Parse errors name the validating setup path
+(`setups.<name>: ...`); reference and coverage failures for a named setup are
+prefixed `setup <name>: ...`, while the default setup error stays unprefixed.
+The host
 launcher reads the image pin from the config (rejecting a missing/malformed
 config or present non-string/blank/mutable pin), checks the container engine
 (podman preferred, docker fallback), validates `MUTATION_CONCURRENCY`, derives
@@ -166,9 +167,9 @@ concurrency errors and `1` for launcher/config/update failures.
 `MUTATION_CONCURRENCY` is validated before any container command; unset or
 empty uses `4`. A container audit runs coverage (if configured), each .NET
 target (`dotnet tool restore` once, then `dotnet stryker --config-file
-<generated> --output <root>/.mutation-testing/<lowercase-name> --concurrency
+<generated> --output <root>/<setup artefact dir>/<lowercase-name> --concurrency
 N` from `testProjectDir`), the generated StrykerJS config (stdout/stderr teed
-to `.mutation-testing/run.log` under `/bin/bash -o pipefail`), summary and
+to `<setup artefact dir>/run.log` under `/bin/bash -o pipefail`), summary and
 baseline, stopping on the first failure. `dry` runs only the generated
 StrykerJS command with `--dryRunOnly`. `validate-config` also checks
 repo-contained paths, the vitest config file, .NET test project directories and

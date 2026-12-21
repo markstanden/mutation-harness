@@ -894,6 +894,25 @@ test("host launcher unpinned schema v3 config uses dotnet image for a setup inhe
   assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
 });
 
+test("host launcher unpinned schema v3 config uses dotnet image for the dotnet default setup", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+
+  // Act
+  const result = workspace.run(["audit", "--foreground"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stderr,
+    `mutation-harness: no image pin in ${CONFIG_PATH}; using ${DOTNET_REPO}:latest\n`,
+  );
+  const runArgs = runCall(result);
+  assert.equal(runArgs.includes(`${DOTNET_REPO}:latest`), true);
+});
+
 test("host launcher summary honours a custom --config path", (t) => {
   // Arrange
   const customPath = "tools/mutation/alt.json";
@@ -1000,6 +1019,23 @@ test("host launcher version reports the schema v3 default setup image", (t) => {
   assert.equal(
     result.stdout,
     `mutation-harness unknown\nimage ${REPO}:latest (unpinned)\n`,
+  );
+});
+
+test("host launcher version reports a schema v3 dotnet default setup image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+
+  // Act
+  const result = workspace.run(["version"]);
+
+  // Assert
+  assert.equal(result.status, 0);
+  assert.equal(
+    result.stdout,
+    `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`,
   );
 });
 
@@ -1227,6 +1263,29 @@ test("host launcher update pins an unpinned schema v3 config on the default setu
   );
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.2.0`]);
+});
+
+test("host launcher update pins an unpinned schema v3 dotnet default config on the dotnet image", (t) => {
+  // Arrange
+  const workspace = workspaceFor(t, {
+    config: DOTNET_DEFAULT_INHERITING_TRIAL,
+  });
+  const env = {
+    FAKE_GIT_TAGS: "5757575757575757575757575757575757575757\trefs/tags/v1.2.0",
+    FAKE_REPO_DIGEST: `${DOTNET_REPO}@sha256:${NEW_DIGEST_HEX}`,
+  };
+
+  // Act
+  const result = workspace.run(["update", "latest"], env);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    workspace.readConfig().image,
+    `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
+  );
+  const pullCall = result.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
 });
 
 test("host launcher update rejects a non-string image pin before network", (t) => {

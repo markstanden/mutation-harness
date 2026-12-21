@@ -77,20 +77,21 @@ const MIXED_CONFIG: MutationConfig = {
 };
 
 function baseFiles(config: MutationConfig = MIXED_CONFIG): Map<string, string> {
+  const artefactDir =
+    config.setup === "default"
+      ? ".mutation-testing"
+      : `.mutation-testing/${config.setup}`;
   const files = new Map<string, string>([
     ["coverage/lcov.info", "SF:src/core/a.mts\nDA:10,1\nend_of_record\n"],
-    [
-      ".mutation-testing/lcov.info",
-      "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
-    ],
-    [".mutation-testing/run.log", "net 12 ms"],
+    [`${artefactDir}/lcov.info`, "SF:src/core/a.mts\nDA:10,1\nend_of_record\n"],
+    [`${artefactDir}/run.log`, "net 12 ms"],
   ]);
   if (config.stryker !== undefined) {
-    files.set(".mutation-testing/report.json", SCRIPT_REPORT);
+    files.set(`${artefactDir}/report.json`, SCRIPT_REPORT);
   }
   for (const target of config.dotnet ?? []) {
     files.set(
-      `.mutation-testing/${target.name.toLowerCase()}/reports/mutation-report.json`,
+      `${artefactDir}/${target.name.toLowerCase()}/reports/mutation-report.json`,
       DOTNET_REPORT,
     );
   }
@@ -267,6 +268,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
     "/repo/.mutation-testing",
     "/repo/.mutation-testing",
     "/repo/.mutation-testing/summary",
+    "/repo/tools/mutation",
   ]);
   assert.deepEqual(
     fake.calls.map((call) => ({
@@ -344,6 +346,35 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
   assert.match(
     fake.stdout.join(""),
     /wrote \/repo\/tools\/mutation\/BASELINE\.md\n$/u,
+  );
+});
+
+test("runMutationAuditCli runs a named setup .NET target in its isolated artefact directory", () => {
+  // Arrange
+  const config: MutationConfig = {
+    schemaVersion: 3,
+    setup: "trial",
+    dotnet: MIXED_CONFIG.dotnet ?? [],
+  };
+  const fake = fakeEnvironment({ config });
+
+  // Act
+  const status = runMutationAuditCli(fake.environment);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/trial/stryker-core.json"),
+    true,
+  );
+  const dotnet = fake.calls.find(
+    (call) => call.command === "dotnet" && call.args[0] === "stryker",
+  );
+  assert.ok(dotnet);
+  const outputIndex = dotnet.args.indexOf("--output");
+  assert.equal(
+    dotnet.args[outputIndex + 1],
+    "/repo/.mutation-testing/trial/core",
   );
 });
 

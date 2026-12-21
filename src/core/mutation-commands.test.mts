@@ -546,7 +546,7 @@ test("runBaseline renders .NET targets and the script audit and writes BASELINE.
 
 test("runBaseline reads and writes within the named setup artefact directory", () => {
   // Arrange
-  const { io, writes, logs } = reportHarness({
+  const { io, writes, logs, mkdirs } = reportHarness({
     config: { ...CONFIG, setup: "trial" },
     files: {
       ".mutation-testing/trial/report.json": REPORT,
@@ -563,6 +563,7 @@ test("runBaseline reads and writes within the named setup artefact directory", (
 
   // Assert
   assert.equal(status, 0);
+  assert.deepEqual(mkdirs, ["/repo/.mutation-testing/trial"]);
   assert.deepEqual(
     [...writes.keys()],
     ["/repo/.mutation-testing/trial/BASELINE.md"],
