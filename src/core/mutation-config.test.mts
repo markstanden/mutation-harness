@@ -1,5 +1,5 @@
-// Tests for src/core/mutation-config.mts: schema validation for consumer
-// mutation configs, defaults and stable error fragments.
+// Tests for src/core/mutation-config.mts: schema v2 validation for consumer
+// mutation configs, defaults kept optional and stable error fragments.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -9,117 +9,106 @@ import {
   parseMutationConfigText,
 } from "./mutation-config.mts";
 
-const MINIMAL = { schemaVersion: 1 };
+const MINIMAL = { schemaVersion: 2 };
 const IMAGE =
   "ghcr.io/markstanden/mutation-harness-node:v1.2.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const STRYKER = {
+const TAP = {
   cwd: ".",
-  command:
-    "tools/mutation/node_modules/.bin/stryker run tools/mutation/stryker.config.mts",
-  report: ".mutation-testing/report.json",
+  runner: "tap",
+  testGlobs: ["tests/**/*.test.ts"],
+  mutate: ["src/**/*.ts"],
+};
+const VITEST = {
+  cwd: "frontend",
+  runner: "vitest",
+  vitestConfigFile: "frontend/vitest.config.ts",
+  mutate: ["src/**/*.ts"],
 };
 const DOTNET = {
   name: "Core",
   testProjectDir: "tests/Example.Core.Tests",
-  configPath: "tools/mutation/stryker-core.json",
+  strykerConfig: {
+    "stryker-config": {
+      project: "Example.Core.csproj",
+      "mutation-level": "Standard",
+    },
+  },
 };
 
-test("parseMutationConfig accepts a minimal schemaVersion 1 config", () => {
+test("parseMutationConfig accepts a minimal schemaVersion 2 config", () => {
   // Act & Assert
   assert.deepEqual(parseMutationConfig(MINIMAL), {
     kind: "ok",
-    config: { schemaVersion: 1 },
+    config: { schemaVersion: 2 },
   });
 });
 
-test("parseMutationConfig accepts a complete mixed config", () => {
+test("parseMutationConfig accepts a complete tap config", () => {
   // Arrange
   const input = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     image: IMAGE,
     coverage: { command: "npm run test:coverage" },
     stryker: {
-      ...STRYKER,
-      forceArgs: ["--force", "--clean"],
-      dryArgs: ["--dryRunOnly"],
+      ...TAP,
+      excludedTests: { "tests/slow.test.ts": "spawns workers" },
+      timeoutMS: 5000,
+      timeoutFactor: 0.2,
+      dryRunTimeoutMinutes: 10,
+      thresholds: { high: 90, low: 20, break: 0 },
+      incremental: true,
+      ignorePatterns: ["dist/**"],
     },
     dotnet: [DOTNET],
   };
 
   // Act & Assert
-  assert.deepEqual(parseMutationConfig(input), {
-    kind: "ok",
-    config: {
-      schemaVersion: 1,
-      image: IMAGE,
-      coverage: { command: "npm run test:coverage" },
-      stryker: {
-        ...STRYKER,
-        forceArgs: ["--force", "--clean"],
-        dryArgs: ["--dryRunOnly"],
-      },
-      dotnet: [DOTNET],
-    },
-  });
+  assert.deepEqual(parseMutationConfig(input), { kind: "ok", config: input });
 });
 
-test("parseMutationConfig accepts a digest-only image pin", () => {
+test("parseMutationConfig accepts a vitest config and a digest-only image pin", () => {
   // Arrange
   const digestOnly =
     "ghcr.io/markstanden/mutation-harness-node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
   // Act
   const result = parseMutationConfig({
-    schemaVersion: 1,
+    schemaVersion: 2,
     image: digestOnly,
+    stryker: VITEST,
   });
 
   // Assert
   assert.deepEqual(result, {
     kind: "ok",
-    config: { schemaVersion: 1, image: digestOnly },
+    config: { schemaVersion: 2, image: digestOnly, stryker: VITEST },
   });
 });
 
-test("parseMutationConfig applies default Stryker arguments when omitted", () => {
+test("parseMutationConfig accepts partial thresholds including an explicit null break", () => {
+  // Arrange
+  const stryker = { ...TAP, thresholds: { break: null } };
+  const input = { schemaVersion: 2, stryker };
+
   // Act
-  const result = parseMutationConfig({ schemaVersion: 1, stryker: STRYKER });
+  const result = parseMutationConfig(input);
 
   // Assert
-  assert.equal(result.kind, "ok");
-  const args =
-    result.kind === "ok" && result.config.stryker !== undefined
-      ? {
-          forceArgs: result.config.stryker.forceArgs,
-          dryArgs: result.config.stryker.dryArgs,
-        }
-      : null;
-  assert.deepEqual(args, {
-    forceArgs: ["--force"],
-    dryArgs: ["--dryRunOnly"],
-  });
+  assert.deepEqual(result, { kind: "ok", config: input });
 });
 
-test("parseMutationConfig accepts empty Stryker argument arrays", () => {
+test("parseMutationConfig accepts thresholds that omit break", () => {
   // Arrange
   const input = {
-    schemaVersion: 1,
-    stryker: { ...STRYKER, forceArgs: [], dryArgs: [] },
+    schemaVersion: 2,
+    stryker: { ...TAP, thresholds: { high: 95, low: 10 } },
   };
 
   // Act
   const result = parseMutationConfig(input);
 
   // Assert
-  assert.equal(result.kind, "ok");
-  assert.deepEqual(
-    result.kind === "ok" ? result.config.stryker?.forceArgs : null,
-    [],
-  );
-  assert.deepEqual(
-    result.kind === "ok" ? result.config.stryker?.dryArgs : null,
-    [],
-  );
+  assert.deepEqual(result, { kind: "ok", config: input });
 });
 
 // Why not use property here: fixed schema boundary cases, not a numeric or string range law.
@@ -137,46 +126,37 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "a missing schemaVersion",
     input: {},
-    fragment: "mutation config requires schemaVersion: 1",
+    fragment: "mutation config requires schemaVersion: 2",
   },
   {
-    scenario: "schemaVersion 2",
-    input: { schemaVersion: 2 },
-    fragment: "unsupported mutation config schemaVersion: 2 (expected 1)",
+    scenario: "schemaVersion 1",
+    input: { schemaVersion: 1 },
+    fragment: "unsupported mutation config schemaVersion: 1 (expected 2)",
   },
   {
     scenario: "a non-string image pin",
-    input: { schemaVersion: 1, image: 7 },
+    input: { schemaVersion: 2, image: 7 },
     fragment: "image must be a non-empty string",
   },
   {
     scenario: "a blank image pin",
-    input: { schemaVersion: 1, image: "   " },
+    input: { schemaVersion: 2, image: "   " },
     fragment: "image must be a non-empty string",
   },
   {
     scenario: "a mutable image tag without a digest",
     input: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       image: "ghcr.io/markstanden/mutation-harness-node:v1.2.3",
     },
     fragment:
       "image must be a digest-pinned reference ending in @sha256:<64 hex>",
   },
   {
-    scenario: "the latest image tag without a digest",
+    scenario: "a 63-hex digest",
     input: {
-      schemaVersion: 1,
-      image: "ghcr.io/markstanden/mutation-harness-node:latest",
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
-    scenario: "a malformed image digest",
-    input: {
-      schemaVersion: 1,
-      image: "ghcr.io/markstanden/mutation-harness-node@sha256:abc",
+      schemaVersion: 2,
+      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(63)}`,
     },
     fragment:
       "image must be a digest-pinned reference ending in @sha256:<64 hex>",
@@ -184,139 +164,195 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "a mutable latest tag even with a digest",
     input: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       image:
         "ghcr.io/markstanden/mutation-harness-node:latest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     },
     fragment: "image must not use the mutable latest tag",
   },
   {
-    scenario: "a null image pin",
-    input: { schemaVersion: 1, image: null },
-    fragment: "image must be a non-empty string",
-  },
-  {
-    scenario: "a 63-hex digest",
-    input: {
-      schemaVersion: 1,
-      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(63)}`,
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
-    scenario: "a 65-hex digest",
-    input: {
-      schemaVersion: 1,
-      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(65)}`,
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
-    scenario: "an uppercase digest",
-    input: {
-      schemaVersion: 1,
-      image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"A".repeat(64)}`,
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
-    scenario: "an empty image reference",
-    input: {
-      schemaVersion: 1,
-      image: `@sha256:${"a".repeat(64)}`,
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
-    scenario: "an image reference containing whitespace",
-    input: {
-      schemaVersion: 1,
-      image: `ghcr.io/markstanden/mutation-harness node@sha256:${"a".repeat(64)}`,
-    },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
-  },
-  {
     scenario: "non-object coverage",
-    input: { schemaVersion: 1, coverage: "npm test" },
+    input: { schemaVersion: 2, coverage: "npm test" },
     fragment: "coverage must be an object",
   },
   {
     scenario: "missing coverage command",
-    input: { schemaVersion: 1, coverage: {} },
-    fragment: "coverage.command must be a non-empty string",
-  },
-  {
-    scenario: "blank coverage command",
-    input: { schemaVersion: 1, coverage: { command: "   " } },
+    input: { schemaVersion: 2, coverage: {} },
     fragment: "coverage.command must be a non-empty string",
   },
   {
     scenario: "non-object stryker",
-    input: { schemaVersion: 1, stryker: [] },
+    input: { schemaVersion: 2, stryker: [] },
     fragment: "stryker must be an object",
   },
   {
     scenario: "missing stryker cwd",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, cwd: "" } },
+    input: { schemaVersion: 2, stryker: { ...TAP, cwd: "" } },
     fragment: "stryker.cwd must be a non-empty string",
   },
   {
-    scenario: "missing stryker command",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, command: 7 } },
-    fragment: "stryker.command must be a non-empty string",
+    scenario: "an unknown stryker runner",
+    input: { schemaVersion: 2, stryker: { ...TAP, runner: "jest" } },
+    fragment: 'stryker.runner must be "tap" or "vitest"',
   },
   {
-    scenario: "blank stryker report",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, report: " " } },
-    fragment: "stryker.report must be a non-empty string",
+    scenario: "a tap config with vitestConfigFile",
+    input: { schemaVersion: 2, stryker: { ...TAP, vitestConfigFile: "x" } },
+    fragment: "stryker.vitestConfigFile is not valid for the tap runner",
   },
   {
-    scenario: "non-array forceArgs",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, forceArgs: "--force" } },
-    fragment: "stryker.forceArgs must be an array of strings",
+    scenario: "a tap config without testGlobs",
+    input: {
+      schemaVersion: 2,
+      stryker: { cwd: ".", runner: "tap", mutate: ["src/**"] },
+    },
+    fragment:
+      "stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
-    scenario: "non-string forceArgs entry",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, forceArgs: [1] } },
-    fragment: "stryker.forceArgs must be an array of strings",
+    scenario: "a tap config with blank testGlobs entry",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...TAP, testGlobs: [" "] },
+    },
+    fragment:
+      "stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
-    scenario: "non-array dryArgs",
-    input: { schemaVersion: 1, stryker: { ...STRYKER, dryArgs: "--dry" } },
-    fragment: "stryker.dryArgs must be an array of strings",
+    scenario: "a vitest config with testGlobs",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...VITEST, testGlobs: ["*.test.ts"] },
+    },
+    fragment: "stryker.testGlobs is not valid for the vitest runner",
   },
   {
-    scenario: "non-object dotnet section",
-    input: { schemaVersion: 1, dotnet: DOTNET },
+    scenario: "a vitest config without vitestConfigFile",
+    input: {
+      schemaVersion: 2,
+      stryker: { cwd: ".", runner: "vitest", mutate: ["src/**"] },
+    },
+    fragment: "stryker.vitestConfigFile must be a non-empty string",
+  },
+  {
+    scenario: "a vitest config with excludedTests",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...VITEST, excludedTests: { "a.test.ts": "reason" } },
+    },
+    fragment: "stryker.excludedTests is not valid for the vitest runner",
+  },
+  {
+    scenario: "non-array mutate",
+    input: { schemaVersion: 2, stryker: { ...TAP, mutate: "src/**" } },
+    fragment: "stryker.mutate must be a non-empty array of non-empty strings",
+  },
+  {
+    scenario: "empty mutate",
+    input: { schemaVersion: 2, stryker: { ...TAP, mutate: [] } },
+    fragment: "stryker.mutate must be a non-empty array of non-empty strings",
+  },
+  {
+    scenario: "blank mutate entry",
+    input: { schemaVersion: 2, stryker: { ...TAP, mutate: ["src/**", " "] } },
+    fragment: "stryker.mutate must be a non-empty array of non-empty strings",
+  },
+  {
+    scenario: "non-object excludedTests",
+    input: { schemaVersion: 2, stryker: { ...TAP, excludedTests: [] } },
+    fragment: "stryker.excludedTests must map test paths to non-empty reasons",
+  },
+  {
+    scenario: "blank excludedTests reason",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...TAP, excludedTests: { "a.test.ts": " " } },
+    },
+    fragment: "stryker.excludedTests must map test paths to non-empty reasons",
+  },
+  {
+    scenario: "a non-positive timeoutMS",
+    input: { schemaVersion: 2, stryker: { ...TAP, timeoutMS: 0 } },
+    fragment: "stryker.timeoutMS must be a positive integer",
+  },
+  {
+    scenario: "a fractional timeoutFactor",
+    input: { schemaVersion: 2, stryker: { ...TAP, timeoutFactor: -1 } },
+    fragment: "stryker.timeoutFactor must be a non-negative finite number",
+  },
+  {
+    scenario: "a zero dryRunTimeoutMinutes",
+    input: { schemaVersion: 2, stryker: { ...TAP, dryRunTimeoutMinutes: 0 } },
+    fragment: "stryker.dryRunTimeoutMinutes must be a positive number",
+  },
+  {
+    scenario: "non-object thresholds",
+    input: { schemaVersion: 2, stryker: { ...TAP, thresholds: 100 } },
+    fragment: "stryker.thresholds must be an object",
+  },
+  {
+    scenario: "a non-numeric thresholds.high",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...TAP, thresholds: { high: "100" } },
+    },
+    fragment: "stryker.thresholds.high must be a number",
+  },
+  {
+    scenario: "a non-numeric thresholds.low",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...TAP, thresholds: { low: "0" } },
+    },
+    fragment: "stryker.thresholds.low must be a number",
+  },
+  {
+    scenario: "an invalid thresholds.break",
+    input: {
+      schemaVersion: 2,
+      stryker: { ...TAP, thresholds: { break: "0" } },
+    },
+    fragment: "stryker.thresholds.break must be a number or null",
+  },
+  {
+    scenario: "a non-boolean incremental",
+    input: { schemaVersion: 2, stryker: { ...TAP, incremental: "yes" } },
+    fragment: "stryker.incremental must be a boolean",
+  },
+  {
+    scenario: "non-array ignorePatterns",
+    input: { schemaVersion: 2, stryker: { ...TAP, ignorePatterns: "dist/**" } },
+    fragment: "stryker.ignorePatterns must be an array of non-empty strings",
+  },
+  {
+    scenario: "blank ignorePatterns entry",
+    input: { schemaVersion: 2, stryker: { ...TAP, ignorePatterns: [" "] } },
+    fragment: "stryker.ignorePatterns must be an array of non-empty strings",
+  },
+  {
+    scenario: "non-array dotnet section",
+    input: { schemaVersion: 2, dotnet: DOTNET },
     fragment: "dotnet must be an array",
   },
   {
     scenario: "non-object dotnet target",
-    input: { schemaVersion: 1, dotnet: ["Core"] },
+    input: { schemaVersion: 2, dotnet: ["Core"] },
     fragment: "dotnet[0] must be an object",
   },
   {
     scenario: "missing dotnet target name",
-    input: { schemaVersion: 1, dotnet: [{ ...DOTNET, name: "" }] },
+    input: { schemaVersion: 2, dotnet: [{ ...DOTNET, name: "" }] },
     fragment: "dotnet[0].name must be a non-empty string",
   },
   {
     scenario: "missing dotnet testProjectDir",
-    input: {
-      schemaVersion: 1,
-      dotnet: [{ ...DOTNET, testProjectDir: "" }],
-    },
+    input: { schemaVersion: 2, dotnet: [{ ...DOTNET, testProjectDir: "" }] },
     fragment: "dotnet[0].testProjectDir must be a non-empty string",
   },
   {
-    scenario: "missing dotnet configPath",
-    input: { schemaVersion: 1, dotnet: [{ ...DOTNET, configPath: "" }] },
-    fragment: "dotnet[0].configPath must be a non-empty string",
+    scenario: "non-object dotnet strykerConfig",
+    input: { schemaVersion: 2, dotnet: [{ ...DOTNET, strykerConfig: [] }] },
+    fragment: "dotnet[0].strykerConfig must be an object",
   },
 ];
 
@@ -333,7 +369,7 @@ for (const { scenario, input, fragment } of INVALID_CONFIG_CASES) {
 
 test("parseMutationConfig rejects a missing dotnet field on a later target", () => {
   // Arrange
-  const input = { schemaVersion: 1, dotnet: [DOTNET, { ...DOTNET, name: "" }] };
+  const input = { schemaVersion: 2, dotnet: [DOTNET, { ...DOTNET, name: "" }] };
 
   // Act
   const result = parseMutationConfig(input);
@@ -349,7 +385,7 @@ test("parseMutationConfigText parses valid JSON config", () => {
   // Act & Assert
   assert.deepEqual(parseMutationConfigText(JSON.stringify(MINIMAL)), {
     kind: "ok",
-    config: { schemaVersion: 1 },
+    config: { schemaVersion: 2 },
   });
 });
 

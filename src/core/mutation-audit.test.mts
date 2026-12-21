@@ -53,20 +53,24 @@ const DOTNET_REPORT = JSON.stringify({
 });
 
 const MIXED_CONFIG: MutationConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   coverage: { command: "npm run test:coverage" },
   stryker: {
     cwd: ".",
-    command: "stryker run",
-    report: ".mutation-testing/report.json",
-    forceArgs: ["--force"],
-    dryArgs: ["--dryRunOnly"],
+    runner: "tap",
+    testGlobs: ["tests/**/*.test.ts"],
+    mutate: ["src/**/*.ts"],
   },
   dotnet: [
     {
       name: "Core",
       testProjectDir: "tests/Core.Tests",
-      configPath: "tools/mutation/stryker-core.json",
+      strykerConfig: {
+        "stryker-config": {
+          project: "Core.csproj",
+          "mutation-level": "Standard",
+        },
+      },
     },
   ],
 };
@@ -81,7 +85,7 @@ function baseFiles(config: MutationConfig = MIXED_CONFIG): Map<string, string> {
     [".mutation-testing/run.log", "net 12 ms"],
   ]);
   if (config.stryker !== undefined) {
-    files.set(config.stryker.report, SCRIPT_REPORT);
+    files.set(".mutation-testing/report.json", SCRIPT_REPORT);
   }
   for (const target of config.dotnet ?? []) {
     files.set(
@@ -183,7 +187,7 @@ function fakeEnvironment({
 for (const arg of ["--help", "-h"]) {
   test(`runMutationAuditCli ${arg} prints usage without effects`, () => {
     // Arrange
-    const fake = fakeEnvironment({ args: [arg], config: { schemaVersion: 1 } });
+    const fake = fakeEnvironment({ args: [arg], config: { schemaVersion: 2 } });
 
     // Act
     const status = runMutationAuditCli(fake.environment);
@@ -200,7 +204,7 @@ test("runMutationAuditCli unknown argument returns two without effects", () => {
   // Arrange
   const fake = fakeEnvironment({
     args: ["--wat"],
-    config: { schemaVersion: 1 },
+    config: { schemaVersion: 2 },
   });
 
   // Act
@@ -272,7 +276,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
         args: [
           "stryker",
           "--config-file",
-          "/repo/tools/mutation/stryker-core.json",
+          "/repo/.mutation-testing/stryker-core.json",
           "--output",
           "/repo/.mutation-testing/core",
           "--concurrency",
@@ -283,12 +287,19 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
         stream: true,
       },
       {
+        command: "/usr/bin/git",
+        args: ["ls-files", "-co", "--exclude-standard", "tests/**/*.test.ts"],
+        cwd: "/repo",
+        env: { PATH: "/usr/bin" },
+        stream: false,
+      },
+      {
         command: "/bin/bash",
         args: [
           "-o",
           "pipefail",
           "-c",
-          "stryker run 2>&1 | tee '/repo/.mutation-testing/run.log'",
+          "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' 2>&1 | tee '/repo/.mutation-testing/run.log'",
         ],
         cwd: "/repo",
         env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "4" },
@@ -299,7 +310,13 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
   assert.deepEqual(fake.copies, [
     ["/repo/coverage/lcov.info", "/repo/.mutation-testing/lcov.info"],
   ]);
+  assert.equal(
+    fake.writes.get("/repo/.mutation-testing/stryker-core.json"),
+    '{\n  "stryker-config": {\n    "project": "Core.csproj",\n    "mutation-level": "Standard"\n  }\n}\n',
+  );
   assert.deepEqual([...fake.writes.keys()].sort(), [
+    "/repo/.mutation-testing/stryker-core.json",
+    "/repo/.mutation-testing/stryker.config.mjs",
     "/repo/.mutation-testing/summary/module-summary.md",
     "/repo/.mutation-testing/summary/survivors.csv",
     "/repo/tools/mutation/BASELINE.md",
@@ -310,7 +327,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
   );
 });
 
-test("runMutationAuditCli force run appends forceArgs only to StrykerJS", () => {
+test("runMutationAuditCli force run passes --force only to StrykerJS", () => {
   // Arrange
   const fake = fakeEnvironment({ args: ["--force"], concurrency: "16" });
 
@@ -329,45 +346,33 @@ test("runMutationAuditCli force run appends forceArgs only to StrykerJS", () => 
   assert.ok(bash);
   assert.equal(
     bash.args[3],
-    "stryker run '--force' 2>&1 | tee '/repo/.mutation-testing/run.log'",
+    "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--force' 2>&1 | tee '/repo/.mutation-testing/run.log'",
   );
 });
 
-test("runMutationAuditCli short force flag and quoted force argument work", () => {
+test("runMutationAuditCli short force flag passes --force to StrykerJS", () => {
   // Arrange
-  const config: MutationConfig = {
-    schemaVersion: 1,
-    stryker: {
-      cwd: ".",
-      command: "stryker run",
-      report: ".mutation-testing/report.json",
-      forceArgs: ["--name=a'b"],
-      dryArgs: ["--dryRunOnly"],
-    },
-  };
-  const fake = fakeEnvironment({ args: ["-f"], config });
+  const fake = fakeEnvironment({ args: ["-f"] });
 
   // Act
   const status = runMutationAuditCli(fake.environment);
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(
-    fake.calls[0]?.args[3],
-    "stryker run '--name=a'\\''b' 2>&1 | tee '/repo/.mutation-testing/run.log'",
-  );
+  const bash = fake.calls.find((call) => call.command === "/bin/bash");
+  assert.ok(bash);
+  assert.equal(bash.args[3]?.includes(`'--force'`), true);
 });
 
 test("runMutationAuditCli runs StrykerJS from its configured cwd", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     stryker: {
       cwd: "frontend",
-      command: "npx stryker run",
-      report: ".mutation-testing/report.json",
-      forceArgs: ["--force"],
-      dryArgs: ["--dryRunOnly"],
+      runner: "tap",
+      testGlobs: ["src/**/*.test.ts"],
+      mutate: ["src/**/*.ts"],
     },
   };
   const fake = fakeEnvironment({ config });
@@ -377,13 +382,58 @@ test("runMutationAuditCli runs StrykerJS from its configured cwd", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(fake.calls[0]?.options?.cwd, "/repo/frontend");
+  const bash = fake.calls.find((call) => call.command === "/bin/bash");
+  assert.ok(bash);
+  assert.equal(bash.options?.cwd, "/repo/frontend");
+});
+
+test("runMutationAuditCli selects sorted tap test files minus exclusions for the generated config", () => {
+  // Arrange
+  const config: MutationConfig = {
+    schemaVersion: 2,
+    stryker: {
+      cwd: ".",
+      runner: "tap",
+      testGlobs: ["tests/**/*.test.ts"],
+      mutate: ["src/**/*.ts"],
+      excludedTests: { "skip.test.ts": "spawns workers" },
+    },
+  };
+  const fake = fakeEnvironment({
+    config,
+    fail: (command) =>
+      command === "/usr/bin/git"
+        ? {
+            status: 0,
+            stdout: "z.test.ts\n\n a.test.ts \nskip.test.ts\n",
+            stderr: "",
+          }
+        : undefined,
+  });
+
+  // Act
+  const status = runMutationAuditCli(fake.environment);
+
+  // Assert
+  assert.equal(status, 0);
+  const moduleText =
+    fake.writes.get("/repo/.mutation-testing/stryker.config.mjs") ?? "";
+  const configJson = moduleText
+    .replace(
+      "// Generated by mutation-harness; do not edit.\nexport default ",
+      "",
+    )
+    .replace(/;\n$/u, "");
+  const generated = JSON.parse(configJson) as {
+    tap: { testFiles: string[] };
+  };
+  assert.deepEqual(generated.tap.testFiles, ["a.test.ts", "z.test.ts"]);
 });
 
 test("runMutationAuditCli dotnet-only audit restores, runs one target and skips script summary", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     dotnet: MIXED_CONFIG.dotnet ?? [],
   };
   const fake = fakeEnvironment({ config });
@@ -452,6 +502,15 @@ const FAILURE_CASES: readonly FailureCase[] = [
     expectedFragment: "dotnet stryker Core failed (status 6)",
   },
   {
+    scenario: "git test selection failure",
+    fail: (command) =>
+      command === "/usr/bin/git"
+        ? { status: 10, stdout: "", stderr: "git boom\n" }
+        : undefined,
+    expectedStatus: 10,
+    expectedFragment: "git ls-files failed (status 10)",
+  },
+  {
     scenario: "StrykerJS script failure",
     fail: (command) =>
       command === "/bin/bash"
@@ -463,7 +522,7 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "summary failure",
     config: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       stryker: MIXED_CONFIG.stryker!,
     },
     files: new Map([
@@ -478,7 +537,7 @@ const FAILURE_CASES: readonly FailureCase[] = [
   {
     scenario: "baseline failure",
     config: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       stryker: MIXED_CONFIG.stryker!,
       dotnet: MIXED_CONFIG.dotnet!,
     },
@@ -542,7 +601,7 @@ test("runMutationAuditCli surfaces child stderr and spawn error on step failure"
 test("runMutationAuditCli summary failure stops before baseline", () => {
   // Arrange
   const config: MutationConfig = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     stryker: MIXED_CONFIG.stryker!,
   };
   const fake = fakeEnvironment({
@@ -555,10 +614,10 @@ test("runMutationAuditCli summary failure stops before baseline", () => {
 
   // Assert
   assert.equal(status, 1);
-  assert.equal(fake.writes.size, 0);
+  assert.equal(fake.writes.has("/repo/tools/mutation/BASELINE.md"), false);
 });
 
-test("runMutationDryCli appends configured dryArgs to the dry command", () => {
+test("runMutationDryCli generates the config and appends --dryRunOnly", () => {
   // Arrange
   const fake = fakeEnvironment({ config: MIXED_CONFIG });
 
@@ -567,11 +626,23 @@ test("runMutationDryCli appends configured dryArgs to the dry command", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(fake.mkdirs.length, 0);
+  assert.deepEqual(fake.mkdirs, ["/repo/.mutation-testing"]);
   assert.deepEqual(fake.calls, [
     {
+      command: "/usr/bin/git",
+      args: ["ls-files", "-co", "--exclude-standard", "tests/**/*.test.ts"],
+      options: {
+        cwd: "/repo",
+        env: { PATH: "/usr/bin" },
+        stream: false,
+      },
+    },
+    {
       command: "/bin/sh",
-      args: ["-c", "stryker run '--dryRunOnly'"],
+      args: [
+        "-c",
+        "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--dryRunOnly'",
+      ],
       options: {
         cwd: "/repo",
         env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "4" },
@@ -579,17 +650,71 @@ test("runMutationDryCli appends configured dryArgs to the dry command", () => {
       },
     },
   ]);
+  assert.equal(
+    fake.writes.has("/repo/.mutation-testing/stryker.config.mjs"),
+    true,
+  );
+});
+
+test("runMutationDryCli stops before Stryker when tap test selection fails", () => {
+  // Arrange
+  const fake = fakeEnvironment({
+    config: MIXED_CONFIG,
+    fail: (command) =>
+      command === "/usr/bin/git"
+        ? { status: 12, stdout: "", stderr: "not a git repo\n" }
+        : undefined,
+  });
+
+  // Act
+  const status = runMutationDryCli(fake.environment);
+
+  // Assert
+  assert.equal(status, 12);
+  assert.equal(
+    fake.calls.some((call) => call.command === "/bin/sh"),
+    false,
+  );
+  assert.match(fake.stderr.join(""), /git ls-files failed \(status 12\)/u);
+});
+
+test("runMutationDryCli skips git test selection for a Vitest runner", () => {
+  // Arrange
+  const config: MutationConfig = {
+    schemaVersion: 2,
+    stryker: {
+      cwd: "frontend",
+      runner: "vitest",
+      vitestConfigFile: "frontend/vitest.config.ts",
+      mutate: ["src/**/*.ts"],
+    },
+  };
+  const fake = fakeEnvironment({ config });
+
+  // Act
+  const status = runMutationDryCli(fake.environment);
+
+  // Assert
+  assert.equal(status, 0);
+  assert.equal(
+    fake.calls.some((call) => call.command === "/usr/bin/git"),
+    false,
+  );
+  assert.equal(fake.calls[0]?.options?.cwd, "/repo/frontend");
 });
 
 test("runMutationDryCli reports diagnostics for a failing dry command", () => {
   // Arrange
   const fake = fakeEnvironment({
     config: MIXED_CONFIG,
-    fail: () => ({
-      status: 8,
-      stdout: "",
-      stderr: "dry run failed\n",
-    }),
+    fail: (command) =>
+      command === "/bin/sh"
+        ? {
+            status: 8,
+            stdout: "",
+            stderr: "dry run failed\n",
+          }
+        : undefined,
   });
 
   // Act
@@ -603,7 +728,7 @@ test("runMutationDryCli reports diagnostics for a failing dry command", () => {
 
 test("runMutationDryCli rejects a config without StrykerJS", () => {
   // Arrange
-  const fake = fakeEnvironment({ config: { schemaVersion: 1 } });
+  const fake = fakeEnvironment({ config: { schemaVersion: 2 } });
 
   // Act
   const status = runMutationDryCli(fake.environment);

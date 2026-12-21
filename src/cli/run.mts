@@ -21,6 +21,7 @@ import {
   parseMutationConfigText,
   type MutationConfig,
 } from "../core/mutation-config.mts";
+import { validateMutationConfigReferences } from "../core/mutation-config-references.mts";
 
 /** Default consumer config path from the repository root. */
 export const DEFAULT_CONFIG_PATH =
@@ -47,6 +48,12 @@ const CONFIG_COMMANDS: ReadonlySet<string> = new Set([
   "dry",
   "summary",
   "baseline",
+]);
+
+const REFERENCE_VALIDATED_COMMANDS: ReadonlySet<string> = new Set([
+  "validate-config",
+  "audit",
+  "dry",
 ]);
 
 function isConfigCommand(value: string): value is ConfigCommand {
@@ -177,6 +184,27 @@ type LoadConfigResult =
   | { readonly kind: "ok"; readonly config: MutationConfig }
   | { readonly kind: "error"; readonly message: string };
 
+function loadValidatedConfig(
+  ports: CliPorts,
+  root: string,
+  subcommand: ConfigCommand,
+  configPath: string,
+): LoadConfigResult {
+  const loaded = loadConfig(ports, configPath);
+  if (loaded.kind === "error") {
+    return loaded;
+  }
+  const referenceError = referenceErrorFor(
+    subcommand,
+    ports,
+    root,
+    loaded.config,
+  );
+  return referenceError === null
+    ? loaded
+    : { kind: "error", message: referenceError };
+}
+
 function loadConfig(ports: CliPorts, configPath: string): LoadConfigResult {
   if (!ports.fs.exists(configPath)) {
     return {
@@ -256,6 +284,22 @@ function fail(ports: CliPorts, message: string): number {
   return 2;
 }
 
+function referenceErrorFor(
+  subcommand: ConfigCommand,
+  ports: CliPorts,
+  root: string,
+  config: MutationConfig,
+): string | null {
+  if (!REFERENCE_VALIDATED_COMMANDS.has(subcommand)) {
+    return null;
+  }
+  return validateMutationConfigReferences(config, {
+    root,
+    exists: (path) => ports.fs.exists(path),
+    readFile: (path) => ports.fs.readFile(path),
+  });
+}
+
 function dispatchConfigCommand(
   subcommand: ConfigCommand,
   ports: CliPorts,
@@ -319,7 +363,7 @@ export function runCli(argv: readonly string[], ports: CliPorts): number {
     root,
     options.configPath ?? DEFAULT_CONFIG_PATH,
   );
-  const loaded = loadConfig(ports, configPath);
+  const loaded = loadValidatedConfig(ports, root, subcommand, configPath);
   if (loaded.kind === "error") {
     return fail(ports, loaded.message);
   }

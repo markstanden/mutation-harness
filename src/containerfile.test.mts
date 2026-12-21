@@ -76,7 +76,62 @@ for (const { name, user, base } of [
       /mutation(?:-harness)?\.config\.json|tools\/mutation|BASELINE\.md|\.mutation-testing/u,
     );
   });
+
+  test(`${name} installs the image-owned Stryker dependency workspace`, () => {
+    // Act
+    const content = readContainerfile(name);
+
+    // Assert
+    assert.match(
+      content,
+      /COPY image\/package\.json image\/package-lock\.json \/opt\/mutation-harness\/stryker\//u,
+    );
+    assert.match(
+      content,
+      /npm ci --prefix \/opt\/mutation-harness\/stryker --omit=dev --no-audit --no-fund/u,
+    );
+  });
 }
+
+function readImageDeps(): {
+  manifest: { private?: boolean; dependencies?: Record<string, string> };
+  lockfile: {
+    packages?: Record<string, { dependencies?: Record<string, string> }>;
+  };
+} {
+  return {
+    manifest: JSON.parse(
+      readFileSync(new URL("../image/package.json", import.meta.url), "utf8"),
+    ) as { private?: boolean; dependencies?: Record<string, string> },
+    lockfile: JSON.parse(
+      readFileSync(
+        new URL("../image/package-lock.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      packages?: Record<string, { dependencies?: Record<string, string> }>;
+    },
+  };
+}
+
+test("image dependency manifest pins StrykerJS, both runners, unified TypeScript and Vitest", () => {
+  // Act
+  const { manifest, lockfile } = readImageDeps();
+
+  // Assert
+  assert.equal(manifest.private, true);
+  assert.deepEqual(manifest.dependencies, {
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/tap-runner": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    typescript: "6.0.3",
+    vitest: "5.1.2",
+  });
+  assert.deepEqual(
+    lockfile.packages?.[""]?.dependencies,
+    manifest.dependencies,
+  );
+});
 
 test("Containerfile.dotnet copies Node and npm from the node image", () => {
   // Act

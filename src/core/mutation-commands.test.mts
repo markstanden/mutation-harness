@@ -50,21 +50,20 @@ const DOTNET_REPORT = JSON.stringify({
 
 const STRYKER = {
   cwd: ".",
-  command: "stryker run",
-  report: ".mutation-testing/report.json",
-  forceArgs: ["--force"],
-  dryArgs: ["--dryRunOnly"],
+  runner: "tap" as const,
+  testGlobs: ["tests/**/*.test.ts"],
+  mutate: ["src/**/*.ts"],
 };
 
 const CONFIG: MutationConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   coverage: { command: "npm run test:coverage" },
   stryker: STRYKER,
   dotnet: [
     {
       name: "Core",
       testProjectDir: "tests/Core.Tests",
-      configPath: "tools/mutation/stryker-core.json",
+      strykerConfig: { "stryker-config": { project: "Core.csproj" } },
     },
   ],
 };
@@ -205,7 +204,7 @@ test("runCoverage runs the configured command from the repo root and copies lcov
 
 test("runCoverage rejects a config without a coverage command", () => {
   // Arrange
-  const { io, calls } = coverageHarness({ schemaVersion: 1 });
+  const { io, calls } = coverageHarness({ schemaVersion: 2 });
 
   // Act
   const status = runCoverage(io);
@@ -272,7 +271,7 @@ test("runSummary writes summary markdown and survivor ledger for a configured sc
 test("runSummary skips cleanly when no script audit is configured", () => {
   // Arrange
   const { io, logs, writes } = reportHarness({
-    config: { schemaVersion: 1 },
+    config: { schemaVersion: 2 },
   });
 
   // Act
@@ -351,7 +350,7 @@ test("runSummary fails on a missing lcov report", () => {
 test("runSummary succeeds for a stryker-only config without coverage or lcov", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: { ".mutation-testing/report.json": REPORT },
   });
 
@@ -369,7 +368,7 @@ test("runSummary succeeds for a stryker-only config without coverage or lcov", (
 test("runSummary uses an existing lcov for a stryker-only config", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/lcov.info":
@@ -391,7 +390,7 @@ test("runSummary uses an existing lcov for a stryker-only config", () => {
 test("runSummary fails when the optional lcov cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/lcov.info": "SF:src/core/a.mts\n",
@@ -416,7 +415,7 @@ test("runSummary fails when the optional lcov cannot be read", () => {
 test("runSummary fails when the optional run log cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/run.log": "net 1 ms",
@@ -441,7 +440,7 @@ test("runSummary fails when the optional run log cannot be read", () => {
 test("runBaseline succeeds for a stryker-only config without lcov", () => {
   // Arrange
   const { io, writes } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: { ".mutation-testing/report.json": REPORT },
   });
 
@@ -459,7 +458,7 @@ test("runBaseline succeeds for a stryker-only config without lcov", () => {
 test("runBaseline fails when the optional run log cannot be read", () => {
   // Arrange
   const { io, logs } = reportHarness({
-    config: { schemaVersion: 1, stryker: STRYKER },
+    config: { schemaVersion: 2, stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
       ".mutation-testing/run.log": "net 1 ms",
@@ -502,7 +501,7 @@ test("runBaseline works for a .NET-only config without lcov or run log", () => {
   // Arrange
   const { io, writes } = reportHarness({
     config: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       dotnet: CONFIG.dotnet ?? [],
     },
     files: {

@@ -1,13 +1,8 @@
-// core/mutation-config.mts — schema validation for consumer mutation configs.
+// core/mutation-config.mts — schema v2 validation for consumer mutation configs.
 //
-// Consumers own scope, exclusions, runner pins and baselines. The engine owns
-// only the fixed config shape and artefact paths.
-
-/** Default StrykerJS arguments for a clean audit. */
-export const DEFAULT_FORCE_ARGS: readonly string[] = ["--force"];
-
-/** Default StrykerJS arguments for a dry run. */
-export const DEFAULT_DRY_ARGS: readonly string[] = ["--dryRunOnly"];
+// Consumers own config data only: scope, exclusions, runner choice, pins,
+// coverage command, image pin and .NET targets. The harness owns Stryker
+// config generation, validation and orchestration.
 
 /** Coverage step configuration: one shell command from the repo root. */
 export interface MutationConfigCoverage {
@@ -15,34 +10,58 @@ export interface MutationConfigCoverage {
   readonly command: string;
 }
 
+/** Optional StrykerJS threshold overrides. */
+export interface MutationConfigStrykerThresholds {
+  /** High threshold score; defaults to 100. */
+  readonly high?: number;
+  /** Low threshold score; defaults to 0. */
+  readonly low?: number;
+  /** Break threshold score or null; defaults to null. */
+  readonly break?: number | null;
+}
+
 /** StrykerJS audit configuration. */
 export interface MutationConfigStryker {
   /** Working directory the Stryker command runs from. */
   readonly cwd: string;
-  /** Shell command that runs StrykerJS. */
-  readonly command: string;
-  /** Repo-relative JSON report path written by StrykerJS. */
-  readonly report: string;
-  /** Arguments appended for a clean/forced audit. */
-  readonly forceArgs: readonly string[];
-  /** Arguments appended for a dry run. */
-  readonly dryArgs: readonly string[];
+  /** Test runner adapter kind. */
+  readonly runner: "tap" | "vitest";
+  /** Repository-relative Vitest config file (vitest runner only). */
+  readonly vitestConfigFile?: string;
+  /** Git pathspecs selecting tap test files (tap runner only). */
+  readonly testGlobs?: readonly string[];
+  /** Stryker mutate selectors (relative to `cwd`). */
+  readonly mutate: readonly string[];
+  /** Tap test files excluded from selection with a measured reason. */
+  readonly excludedTests?: Readonly<Record<string, string>>;
+  /** Mutant timeout budget in milliseconds; defaults to 10000. */
+  readonly timeoutMS?: number;
+  /** Mutant timeout factor; defaults to 0.1. */
+  readonly timeoutFactor?: number;
+  /** Dry-run timeout in minutes; defaults to 20. */
+  readonly dryRunTimeoutMinutes?: number;
+  /** Optional threshold overrides. */
+  readonly thresholds?: MutationConfigStrykerThresholds;
+  /** Resumable incremental mode; defaults to false. */
+  readonly incremental?: boolean;
+  /** Extra sandbox ignore patterns merged after the engine defaults. */
+  readonly ignorePatterns?: readonly string[];
 }
 
-/** One Stryker.NET target. */
+/** One Stryker.NET target with its complete Stryker.NET config JSON. */
 export interface MutationConfigDotNetTarget {
   /** Short label used in baseline output and output directory naming. */
   readonly name: string;
   /** Directory containing the test project Stryker.NET runs from. */
   readonly testProjectDir: string;
-  /** Path to the Stryker.NET config file. */
-  readonly configPath: string;
+  /** Complete Stryker.NET config file JSON (the `stryker-config` object). */
+  readonly strykerConfig: Readonly<Record<string, unknown>>;
 }
 
 /** Validated consumer mutation configuration. */
 export interface MutationConfig {
-  /** Schema version; only version 1 is supported. */
-  readonly schemaVersion: 1;
+  /** Schema version; only version 2 is supported. */
+  readonly schemaVersion: 2;
   /** Optional immutable image pin; omitted means the host uses latest. */
   readonly image?: string;
   /** Optional coverage step. */
@@ -70,10 +89,24 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isPositiveNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value > 0;
+}
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0;
+}
+
 function isStringArray(value: unknown): value is readonly string[] {
-  return (
-    Array.isArray(value) && value.every((entry) => typeof entry === "string")
-  );
+  return Array.isArray(value) && value.every(isNonEmptyString);
 }
 
 const DIGEST_PIN = /^[^@\s]+@sha256:[0-9a-f]{64}$/u;
@@ -116,18 +149,247 @@ function parseCoverage(value: unknown): MutationConfigCoverage | string {
   return { command: value.command };
 }
 
-function parseStrykerArgs(
-  value: unknown,
-  field: string,
-  fallback: readonly string[],
-): readonly string[] | string {
-  if (value === undefined) {
-    return fallback;
+interface StrykerRunnerFields {
+  readonly runner: "tap" | "vitest";
+  readonly testGlobs?: readonly string[];
+  readonly vitestConfigFile?: string;
+}
+
+function parseTapFields(
+  value: Record<string, unknown>,
+): StrykerRunnerFields | string {
+  if (value.vitestConfigFile !== undefined) {
+    return "stryker.vitestConfigFile is not valid for the tap runner";
   }
-  if (!isStringArray(value)) {
-    return `stryker.${field} must be an array of strings`;
+  if (!isStringArray(value.testGlobs) || value.testGlobs.length === 0) {
+    return "stryker.testGlobs must be a non-empty array of non-empty strings";
+  }
+  return { runner: "tap", testGlobs: [...value.testGlobs] };
+}
+
+function parseVitestFields(
+  value: Record<string, unknown>,
+): StrykerRunnerFields | string {
+  if (value.testGlobs !== undefined) {
+    return "stryker.testGlobs is not valid for the vitest runner";
+  }
+  if (!isNonEmptyString(value.vitestConfigFile)) {
+    return "stryker.vitestConfigFile must be a non-empty string";
+  }
+  return { runner: "vitest", vitestConfigFile: value.vitestConfigFile };
+}
+
+function parseRunnerFields(
+  value: Record<string, unknown>,
+): StrykerRunnerFields | string {
+  const runner = value.runner;
+  if (runner !== "tap" && runner !== "vitest") {
+    return 'stryker.runner must be "tap" or "vitest"';
+  }
+  return runner === "tap" ? parseTapFields(value) : parseVitestFields(value);
+}
+
+function parseMutate(value: unknown): readonly string[] | string {
+  if (!isStringArray(value) || value.length === 0) {
+    return "stryker.mutate must be a non-empty array of non-empty strings";
   }
   return [...value];
+}
+
+function parseExcludedTests(
+  value: unknown,
+  runner: MutationConfigStryker["runner"],
+): Readonly<Record<string, string>> | string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (runner === "vitest") {
+    return "stryker.excludedTests is not valid for the vitest runner";
+  }
+  if (!isRecord(value) || !Object.values(value).every(isNonEmptyString)) {
+    return "stryker.excludedTests must map test paths to non-empty reasons";
+  }
+  return { ...(value as Readonly<Record<string, string>>) };
+}
+
+function parseOptionalNumber(
+  value: unknown,
+  isValid: (raw: unknown) => raw is number,
+  message: string,
+): number | undefined | string {
+  if (value === undefined) {
+    return undefined;
+  }
+  return isValid(value) ? value : message;
+}
+
+function parseThresholdNumber(
+  value: unknown,
+  field: "high" | "low",
+): number | undefined | string {
+  if (value === undefined) {
+    return undefined;
+  }
+  return isFiniteNumber(value)
+    ? value
+    : `stryker.thresholds.${field} must be a number`;
+}
+
+function parseThresholdBreak(
+  value: unknown,
+): number | null | undefined | string {
+  if (value === undefined || value === null) {
+    return value;
+  }
+  return isFiniteNumber(value)
+    ? value
+    : "stryker.thresholds.break must be a number or null";
+}
+
+function buildThresholds(
+  high: number | undefined,
+  low: number | undefined,
+  breakThreshold: number | null | undefined,
+): MutationConfigStrykerThresholds {
+  return {
+    ...(high === undefined ? {} : { high }),
+    ...(low === undefined ? {} : { low }),
+    ...(breakThreshold === undefined ? {} : { break: breakThreshold }),
+  };
+}
+
+function parseThresholds(
+  value: unknown,
+): MutationConfigStrykerThresholds | string {
+  if (!isRecord(value)) {
+    return "stryker.thresholds must be an object";
+  }
+  const high = parseThresholdNumber(value.high, "high");
+  if (typeof high === "string") {
+    return high;
+  }
+  const low = parseThresholdNumber(value.low, "low");
+  if (typeof low === "string") {
+    return low;
+  }
+  const breakThreshold = parseThresholdBreak(value.break);
+  if (typeof breakThreshold === "string") {
+    return breakThreshold;
+  }
+  return buildThresholds(high, low, breakThreshold);
+}
+
+interface StrykerPins {
+  readonly timeoutMS?: number;
+  readonly timeoutFactor?: number;
+  readonly dryRunTimeoutMinutes?: number;
+  readonly thresholds?: MutationConfigStrykerThresholds;
+}
+
+function buildPins(
+  timeoutMS: number | undefined,
+  timeoutFactor: number | undefined,
+  dryRunTimeoutMinutes: number | undefined,
+  thresholds: MutationConfigStrykerThresholds | undefined,
+): StrykerPins {
+  return {
+    ...(timeoutMS === undefined ? {} : { timeoutMS }),
+    ...(timeoutFactor === undefined ? {} : { timeoutFactor }),
+    ...(dryRunTimeoutMinutes === undefined ? {} : { dryRunTimeoutMinutes }),
+    ...(thresholds === undefined ? {} : { thresholds }),
+  };
+}
+
+function parsePins(value: Record<string, unknown>): StrykerPins | string {
+  const timeoutMS = parseOptionalNumber(
+    value.timeoutMS,
+    isPositiveInteger,
+    "stryker.timeoutMS must be a positive integer",
+  );
+  if (typeof timeoutMS === "string") {
+    return timeoutMS;
+  }
+  const timeoutFactor = parseOptionalNumber(
+    value.timeoutFactor,
+    isNonNegativeFiniteNumber,
+    "stryker.timeoutFactor must be a non-negative finite number",
+  );
+  if (typeof timeoutFactor === "string") {
+    return timeoutFactor;
+  }
+  const dryRunTimeoutMinutes = parseOptionalNumber(
+    value.dryRunTimeoutMinutes,
+    isPositiveNumber,
+    "stryker.dryRunTimeoutMinutes must be a positive number",
+  );
+  if (typeof dryRunTimeoutMinutes === "string") {
+    return dryRunTimeoutMinutes;
+  }
+  if (value.thresholds === undefined) {
+    return buildPins(timeoutMS, timeoutFactor, dryRunTimeoutMinutes, undefined);
+  }
+  const thresholds = parseThresholds(value.thresholds);
+  if (typeof thresholds === "string") {
+    return thresholds;
+  }
+  return buildPins(timeoutMS, timeoutFactor, dryRunTimeoutMinutes, thresholds);
+}
+
+interface StrykerModes {
+  readonly incremental?: boolean;
+  readonly ignorePatterns?: readonly string[];
+}
+
+function parseModes(value: Record<string, unknown>): StrykerModes | string {
+  const incremental = value.incremental;
+  if (incremental !== undefined && typeof incremental !== "boolean") {
+    return "stryker.incremental must be a boolean";
+  }
+  const ignorePatterns = value.ignorePatterns;
+  if (ignorePatterns !== undefined && !isStringArray(ignorePatterns)) {
+    return "stryker.ignorePatterns must be an array of non-empty strings";
+  }
+  return {
+    ...(incremental === undefined ? {} : { incremental }),
+    ...(ignorePatterns === undefined
+      ? {}
+      : { ignorePatterns: [...(ignorePatterns as readonly string[])] }),
+  };
+}
+
+type StrykerOptions = StrykerPins & StrykerModes;
+
+function parseStrykerOptions(
+  value: Record<string, unknown>,
+): StrykerOptions | string {
+  const pins = parsePins(value);
+  if (typeof pins === "string") {
+    return pins;
+  }
+  const modes = parseModes(value);
+  if (typeof modes === "string") {
+    return modes;
+  }
+  return { ...pins, ...modes };
+}
+
+function assembleStryker(
+  cwd: string,
+  runner: StrykerRunnerFields,
+  mutate: readonly string[],
+  excludedTests: Readonly<Record<string, string>> | undefined,
+  options: StrykerOptions,
+): MutationConfigStryker {
+  return {
+    cwd,
+    runner: runner.runner,
+    ...(runner.runner === "tap"
+      ? { testGlobs: runner.testGlobs }
+      : { vitestConfigFile: runner.vitestConfigFile }),
+    mutate,
+    ...(excludedTests === undefined ? {} : { excludedTests }),
+    ...options,
+  };
 }
 
 function parseStryker(value: unknown): MutationConfigStryker | string {
@@ -137,31 +399,23 @@ function parseStryker(value: unknown): MutationConfigStryker | string {
   if (!isNonEmptyString(value.cwd)) {
     return "stryker.cwd must be a non-empty string";
   }
-  if (!isNonEmptyString(value.command)) {
-    return "stryker.command must be a non-empty string";
+  const runner = parseRunnerFields(value);
+  if (typeof runner === "string") {
+    return runner;
   }
-  if (!isNonEmptyString(value.report)) {
-    return "stryker.report must be a non-empty string";
+  const mutate = parseMutate(value.mutate);
+  if (typeof mutate === "string") {
+    return mutate;
   }
-  const forceArgs = parseStrykerArgs(
-    value.forceArgs,
-    "forceArgs",
-    DEFAULT_FORCE_ARGS,
-  );
-  if (typeof forceArgs === "string") {
-    return forceArgs;
+  const excludedTests = parseExcludedTests(value.excludedTests, runner.runner);
+  if (typeof excludedTests === "string") {
+    return excludedTests;
   }
-  const dryArgs = parseStrykerArgs(value.dryArgs, "dryArgs", DEFAULT_DRY_ARGS);
-  if (typeof dryArgs === "string") {
-    return dryArgs;
+  const options = parseStrykerOptions(value);
+  if (typeof options === "string") {
+    return options;
   }
-  return {
-    cwd: value.cwd,
-    command: value.command,
-    report: value.report,
-    forceArgs,
-    dryArgs,
-  };
+  return assembleStryker(value.cwd, runner, mutate, excludedTests, options);
 }
 
 function parseDotNetTarget(
@@ -177,13 +431,13 @@ function parseDotNetTarget(
   if (!isNonEmptyString(value.testProjectDir)) {
     return `dotnet[${index}].testProjectDir must be a non-empty string`;
   }
-  if (!isNonEmptyString(value.configPath)) {
-    return `dotnet[${index}].configPath must be a non-empty string`;
+  if (!isRecord(value.strykerConfig)) {
+    return `dotnet[${index}].strykerConfig must be an object`;
   }
   return {
     name: value.name,
     testProjectDir: value.testProjectDir,
-    configPath: value.configPath,
+    strykerConfig: value.strykerConfig,
   };
 }
 
@@ -222,42 +476,55 @@ function parseOptionalDotNet(
   return value === undefined ? undefined : parseDotNet(value);
 }
 
-interface MutableConfig {
-  schemaVersion: 1;
-  image?: string;
-  coverage?: MutationConfigCoverage;
-  stryker?: MutationConfigStryker;
-  dotnet?: readonly MutationConfigDotNetTarget[];
+interface ConfigSections {
+  readonly image?: string;
+  readonly coverage?: MutationConfigCoverage;
+  readonly stryker?: MutationConfigStryker;
+  readonly dotnet?: readonly MutationConfigDotNetTarget[];
 }
 
-function buildConfig(
+function buildSections(
   image: string | undefined,
   coverage: MutationConfigCoverage | undefined,
   stryker: MutationConfigStryker | undefined,
   dotnet: readonly MutationConfigDotNetTarget[] | undefined,
-): MutationConfig {
-  const config: MutableConfig = { schemaVersion: 1 };
-  if (image !== undefined) {
-    config.image = image;
+): ConfigSections {
+  return {
+    ...(image === undefined ? {} : { image }),
+    ...(coverage === undefined ? {} : { coverage }),
+    ...(stryker === undefined ? {} : { stryker }),
+    ...(dotnet === undefined ? {} : { dotnet }),
+  };
+}
+
+function parseConfigSections(
+  input: Record<string, unknown>,
+): ConfigSections | string {
+  const image = parseImage(input.image);
+  if (image.kind === "error") {
+    return image.message;
   }
-  if (coverage !== undefined) {
-    config.coverage = coverage;
+  const coverage = parseOptionalCoverage(input.coverage);
+  if (typeof coverage === "string") {
+    return coverage;
   }
-  if (stryker !== undefined) {
-    config.stryker = stryker;
+  const stryker = parseOptionalStryker(input.stryker);
+  if (typeof stryker === "string") {
+    return stryker;
   }
-  if (dotnet !== undefined) {
-    config.dotnet = dotnet;
+  const dotnet = parseOptionalDotNet(input.dotnet);
+  if (typeof dotnet === "string") {
+    return dotnet;
   }
-  return config;
+  return buildSections(image.image, coverage, stryker, dotnet);
 }
 
 function checkSchemaVersion(input: Record<string, unknown>): string | null {
   if (!("schemaVersion" in input)) {
-    return "mutation config requires schemaVersion: 1";
+    return "mutation config requires schemaVersion: 2";
   }
-  if (input.schemaVersion !== 1) {
-    return `unsupported mutation config schemaVersion: ${String(input.schemaVersion)} (expected 1)`;
+  if (input.schemaVersion !== 2) {
+    return `unsupported mutation config schemaVersion: ${String(input.schemaVersion)} (expected 2)`;
   }
   return null;
 }
@@ -276,26 +543,11 @@ export function parseMutationConfig(input: unknown): MutationConfigResult {
   if (versionError !== null) {
     return error(versionError);
   }
-  const image = parseImage(input.image);
-  if (image.kind === "error") {
-    return error(image.message);
+  const sections = parseConfigSections(input);
+  if (typeof sections === "string") {
+    return error(sections);
   }
-  const coverage = parseOptionalCoverage(input.coverage);
-  if (typeof coverage === "string") {
-    return error(coverage);
-  }
-  const stryker = parseOptionalStryker(input.stryker);
-  if (typeof stryker === "string") {
-    return error(stryker);
-  }
-  const dotnet = parseOptionalDotNet(input.dotnet);
-  if (typeof dotnet === "string") {
-    return error(dotnet);
-  }
-  return {
-    kind: "ok",
-    config: buildConfig(image.image, coverage, stryker, dotnet),
-  };
+  return { kind: "ok", config: { schemaVersion: 2, ...sections } };
 }
 
 /**
