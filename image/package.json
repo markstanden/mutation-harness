@@ -1,0 +1,12 @@
+{
+  "name": "mutation-harness-image-deps",
+  "private": true,
+  "description": "StrykerJS runner and TypeScript toolchain baked into the mutation-harness images",
+  "dependencies": {
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/tap-runner": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

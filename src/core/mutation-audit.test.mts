@@ -299,7 +299,7 @@ test("runMutationAuditCli mixed audit runs every step in order and writes report
           "-o",
           "pipefail",
           "-c",
-          "node '/repo/tools/mutation/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' 2>&1 | tee '/repo/.mutation-testing/run.log'",
+          "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' 2>&1 | tee '/repo/.mutation-testing/run.log'",
         ],
         cwd: "/repo",
         env: { PATH: "/usr/bin", MUTATION_CONCURRENCY: "4" },
@@ -346,7 +346,7 @@ test("runMutationAuditCli force run passes --force only to StrykerJS", () => {
   assert.ok(bash);
   assert.equal(
     bash.args[3],
-    "node '/repo/tools/mutation/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--force' 2>&1 | tee '/repo/.mutation-testing/run.log'",
+    "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--force' 2>&1 | tee '/repo/.mutation-testing/run.log'",
   );
 });
 
@@ -641,7 +641,7 @@ test("runMutationDryCli generates the config and appends --dryRunOnly", () => {
       command: "/bin/sh",
       args: [
         "-c",
-        "node '/repo/tools/mutation/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--dryRunOnly'",
+        "node '/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js' run '/repo/.mutation-testing/stryker.config.mjs' '--dryRunOnly'",
       ],
       options: {
         cwd: "/repo",

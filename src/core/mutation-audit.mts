@@ -263,13 +263,12 @@ function writeGeneratedStrykerConfig(
 }
 
 function strykerCommandLine(
-  root: string,
   configPath: string,
   extraArgs: readonly string[],
 ): string {
   return [
     "node",
-    shellQuote(repoPath(root, STRYKER_CORE_SCRIPT)),
+    shellQuote(STRYKER_CORE_SCRIPT),
     "run",
     shellQuote(configPath),
     ...extraArgs.map(shellQuote),
@@ -281,7 +280,7 @@ function shellCommandForAudit(
   configPath: string,
   extraArgs: readonly string[],
 ): string {
-  const command = strykerCommandLine(environment.root, configPath, extraArgs);
+  const command = strykerCommandLine(configPath, extraArgs);
   const logPath = repoPath(environment.root, ".mutation-testing/run.log");
   return `${command} 2>&1 | tee ${shellQuote(logPath)}`;
 }
@@ -475,9 +474,7 @@ export function runMutationDryCli(
   if (generated.kind === "error") {
     return generated.status;
   }
-  const shellCommand = strykerCommandLine(environment.root, generated.path, [
-    "--dryRunOnly",
-  ]);
+  const shellCommand = strykerCommandLine(generated.path, ["--dryRunOnly"]);
   const result = environment.runner(SHELL_PATH, ["-c", shellCommand], {
     cwd: strykerCwd(environment.root, stryker.cwd),
     env: {

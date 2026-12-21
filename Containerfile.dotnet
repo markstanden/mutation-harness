@@ -9,6 +9,9 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && apt-get install -y --no-install-recommends git procps \
     && rm -rf /var/lib/apt/lists/*
 
+COPY image/package.json image/package-lock.json /opt/mutation-harness/stryker/
+RUN npm ci --prefix /opt/mutation-harness/stryker --omit=dev --no-audit --no-fund
+
 COPY package.json /opt/mutation-harness/package.json
 COPY src /opt/mutation-harness/src
 

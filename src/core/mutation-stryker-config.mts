@@ -10,9 +10,9 @@ export const STRYKER_REPORT_PATH = ".mutation-testing/report.json";
 export const STRYKER_GENERATED_CONFIG_PATH =
   ".mutation-testing/stryker.config.mjs";
 
-/** Repo-relative StrykerJS CLI entry point from the consumer tool package. */
+/** Absolute StrykerJS CLI entry point installed in the harness images. */
 export const STRYKER_CORE_SCRIPT =
-  "tools/mutation/node_modules/@stryker-mutator/core/bin/stryker.js";
+  "/opt/mutation-harness/stryker/node_modules/@stryker-mutator/core/bin/stryker.js";
 
 /** Default mutant timeout budget in milliseconds. */
 export const DEFAULT_TIMEOUT_MS = 10000;
