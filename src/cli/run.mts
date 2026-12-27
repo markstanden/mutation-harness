@@ -26,8 +26,7 @@ import {
 import { validateMutationConfigReferences } from "../core/mutation-config-references.mts";
 
 /** Default consumer config path from the repository root. */
-export const DEFAULT_CONFIG_PATH =
-  "tools/mutation/mutation-harness.config.json";
+export const DEFAULT_CONFIG_PATH = "tools/mutation/mutation-harness.config.json";
 
 /** Injected capabilities for the CLI. */
 export interface CliPorts {
@@ -41,8 +40,7 @@ export interface CliPorts {
   readonly subprocess: SubprocessPort;
 }
 
-type ConfigCommand =
-  "validate-config" | "audit" | "dry" | "summary" | "baseline";
+type ConfigCommand = "validate-config" | "audit" | "dry" | "summary" | "baseline";
 
 const CONFIG_COMMANDS: ReadonlySet<string> = new Set([
   "validate-config",
@@ -89,8 +87,7 @@ type ParsedOptions =
       readonly remaining: readonly string[];
     };
 
-type OptionResult =
-  ParsedOptions | { readonly kind: "error"; readonly message: string };
+type OptionResult = ParsedOptions | { readonly kind: "error"; readonly message: string };
 
 type ValueArg =
   | { readonly kind: "none" }
@@ -105,9 +102,7 @@ function readFlagValue(
 ): ValueArg {
   if (arg === flag) {
     const value = args[index + 1];
-    return value === undefined
-      ? { kind: "error" }
-      : { kind: "ok", value, consumed: 2 };
+    return value === undefined ? { kind: "error" } : { kind: "ok", value, consumed: 2 };
   }
   if (!arg.startsWith(`${flag}=`)) {
     return { kind: "none" };
@@ -124,31 +119,16 @@ function executeConfigCommand(
   ports: CliPorts,
 ): number {
   const root = ports.process.cwd();
-  const configPath = resolvePath(
-    root,
-    options.configPath ?? DEFAULT_CONFIG_PATH,
-  );
+  const configPath = resolvePath(root, options.configPath ?? DEFAULT_CONFIG_PATH);
   const loaded = loadConfig(ports, configPath);
   if (loaded.kind === "error") {
     return fail(ports, loaded.message);
   }
-  const resolved = resolveConfigForCommand(
-    subcommand,
-    loaded.config,
-    ports,
-    root,
-    options.setup,
-  );
+  const resolved = resolveConfigForCommand(subcommand, loaded.config, ports, root, options.setup);
   if (resolved.kind === "error") {
     return fail(ports, resolved.message);
   }
-  return dispatchConfigCommand(
-    subcommand,
-    ports,
-    root,
-    resolved.config,
-    options.remaining,
-  );
+  return dispatchConfigCommand(subcommand, ports, root, resolved.config, options.remaining);
 }
 
 function isHelpArg(arg: string): boolean {
@@ -215,10 +195,7 @@ function applyOptionToken(
   return 1;
 }
 
-function parseOptions(
-  subcommand: ConfigCommand,
-  args: readonly string[],
-): OptionResult {
+function parseOptions(subcommand: ConfigCommand, args: readonly string[]): OptionResult {
   const options: {
     configPath?: string;
     setup?: string;
@@ -237,9 +214,7 @@ function parseOptions(
   }
   return {
     kind: "run",
-    ...(options.configPath === undefined
-      ? {}
-      : { configPath: options.configPath }),
+    ...(options.configPath === undefined ? {} : { configPath: options.configPath }),
     ...(options.setup === undefined ? {} : { setup: options.setup }),
     remaining: options.remaining,
   };
@@ -286,8 +261,7 @@ function auditEnvironment(
     config,
     args,
     env: ports.env.snapshot(),
-    runner: (command, commandArgs, options) =>
-      ports.subprocess.run(command, commandArgs, options),
+    runner: (command, commandArgs, options) => ports.subprocess.run(command, commandArgs, options),
     mkdir: (path) => ports.fs.mkdir(path),
     exists: (path) => ports.fs.exists(path),
     readFile: (path) => ports.fs.readFile(path),
@@ -298,11 +272,7 @@ function auditEnvironment(
   };
 }
 
-function reportIo(
-  ports: CliPorts,
-  root: string,
-  config: MutationConfig,
-): ReportIo {
+function reportIo(ports: CliPorts, root: string, config: MutationConfig): ReportIo {
   return {
     root,
     config,
@@ -332,11 +302,7 @@ function fail(ports: CliPorts, message: string): number {
   return 2;
 }
 
-function validateReferences(
-  ports: CliPorts,
-  root: string,
-  config: MutationConfig,
-): string | null {
+function validateReferences(ports: CliPorts, root: string, config: MutationConfig): string | null {
   return validateMutationConfigReferences(config, {
     root,
     exists: (path) => ports.fs.exists(path),
@@ -360,9 +326,7 @@ function validateAllSetups(
     };
     const referenceError = validateReferences(ports, root, selected.config);
     if (referenceError !== null) {
-      return name === "default"
-        ? referenceError
-        : `setup ${name}: ${referenceError}`;
+      return name === "default" ? referenceError : `setup ${name}: ${referenceError}`;
     }
   }
   return null;
@@ -385,10 +349,7 @@ function resolveConfigForCommand(
   if (selected.kind === "error") {
     return selected;
   }
-  if (
-    subcommand !== "validate-config" &&
-    !REFERENCE_VALIDATED_COMMANDS.has(subcommand)
-  ) {
+  if (subcommand !== "validate-config" && !REFERENCE_VALIDATED_COMMANDS.has(subcommand)) {
     return selected;
   }
   const referenceError = validateReferences(ports, root, selected.config);

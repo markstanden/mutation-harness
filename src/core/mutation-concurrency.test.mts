@@ -67,10 +67,7 @@ for (const { raw, scenario } of INVALID_CONCURRENCY_CASES) {
     // Assert
     assert.equal(result.kind, "error");
     const message = result.kind === "error" ? result.message : "";
-    assert.match(
-      message,
-      /^MUTATION_CONCURRENCY must be a positive integer; got: /u,
-    );
+    assert.match(message, /^MUTATION_CONCURRENCY must be a positive integer; got: /u);
     assert.equal(message.endsWith(`got: ${raw}`), true);
   });
 }

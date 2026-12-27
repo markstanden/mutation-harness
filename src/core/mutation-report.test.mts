@@ -92,11 +92,7 @@ test("renderMutationBaseline renders counts, scores and grouped module table for
     scripts: report(
       {
         "scripts/core/noisy.mts": {
-          mutants: [
-            mutant("Killed", 1),
-            mutant("Survived", 2),
-            mutant("NoCoverage", 3),
-          ],
+          mutants: [mutant("Killed", 1), mutant("Survived", 2), mutant("NoCoverage", 3)],
         },
         "scripts/adapters/env.mts": {
           mutants: [mutant("Killed", 2)],
@@ -289,10 +285,7 @@ test("renderMutationBaseline counts only error statuses for ignored and runtime 
   assert.deepEqual(
     markdown
       .split("\n")
-      .filter(
-        (line) =>
-          line.startsWith("- **Result:**") || line.startsWith("- **Scores:**"),
-      ),
+      .filter((line) => line.startsWith("- **Result:**") || line.startsWith("- **Scores:**")),
     [
       "- **Result:** 1 killed, 0 survived, 0 timeout, 0 no coverage, 2 errors.",
       "- **Scores:** 100.00% total, 100.00% covered, 100.00% strict kills (timeouts excluded).",
@@ -336,9 +329,7 @@ test("lineHitsFromLcov keeps the larger count for a duplicate record", () => {
 
 test("lineHitsFromLcov ignores lines outside a file record", () => {
   // Act
-  const hits = lineHitsFromLcov(
-    "DA:1,1\nSF:scripts/core/a.mts\nDA:2,1\nend_of_record\nDA:3,1\n",
-  );
+  const hits = lineHitsFromLcov("DA:1,1\nSF:scripts/core/a.mts\nDA:2,1\nend_of_record\nDA:3,1\n");
 
   // Assert
   assert.equal(hits.get("scripts/core/a.mts")?.get(1), undefined);
@@ -364,8 +355,7 @@ const MUTANT_RECORD_CASES: readonly {
     expected: {
       status: "Survived",
       survivorMutator: "ConditionalExpression",
-      ledgerRow:
-        'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"false"',
+      ledgerRow: 'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"false"',
     },
   },
   {
@@ -375,8 +365,7 @@ const MUTANT_RECORD_CASES: readonly {
     expected: {
       status: "Survived",
       survivorMutator: "ConditionalExpression",
-      ledgerRow:
-        'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"a ""b"""',
+      ledgerRow: 'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"a ""b"""',
     },
   },
   {
@@ -386,8 +375,7 @@ const MUTANT_RECORD_CASES: readonly {
     expected: {
       status: "Survived",
       survivorMutator: "ConditionalExpression",
-      ledgerRow:
-        'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"a\\nb\\nc"',
+      ledgerRow: 'scripts/core/a.mts,3,1,Survived,ConditionalExpression,"a\\nb\\nc"',
     },
   },
   {
@@ -396,8 +384,7 @@ const MUTANT_RECORD_CASES: readonly {
     expected: {
       status: "NoCoverage",
       survivorMutator: null,
-      ledgerRow:
-        'scripts/core/a.mts,3,1,NoCoverage,ConditionalExpression,"false"',
+      ledgerRow: 'scripts/core/a.mts,3,1,NoCoverage,ConditionalExpression,"false"',
     },
   },
   {
@@ -502,9 +489,7 @@ test("summariseMutation sorts mutator families by name when counts are equal", (
 
   // Assert
   assert.ok(
-    summary.console.includes(
-      "survivors by mutator: BooleanLiteral:1 ConditionalExpression:1",
-    ),
+    summary.console.includes("survivors by mutator: BooleanLiteral:1 ConditionalExpression:1"),
   );
 });
 
@@ -531,9 +516,7 @@ test("summariseMutation sorts mutator families by count when counts differ", () 
 
   // Assert
   assert.ok(
-    summary.console.includes(
-      "survivors by mutator: ConditionalExpression:2 BooleanLiteral:1",
-    ),
+    summary.console.includes("survivors by mutator: ConditionalExpression:2 BooleanLiteral:1"),
   );
 });
 
@@ -622,18 +605,13 @@ test("summariseMutation reports NotCovering for undefined ids and uncovered test
   const summary = summariseMutation({ report: input, lcov: "" });
 
   // Assert
-  assert.deepEqual(summary.notCoveringTests, [
-    "tests/c.test.mts",
-    "tests/d.test.mts",
-  ]);
+  assert.deepEqual(summary.notCoveringTests, ["tests/c.test.mts", "tests/d.test.mts"]);
   assert.match(
     summary.markdown,
     /Tests covering no mutants \(NotCovering\): \*\*2\*\* — `tests\/c\.test\.mts`, `tests\/d\.test\.mts`\./u,
   );
   assert.ok(
-    summary.console.some(
-      (line) => line === "notCoveringTests=tests/c.test.mts,tests/d.test.mts",
-    ),
+    summary.console.some((line) => line === "notCoveringTests=tests/c.test.mts,tests/d.test.mts"),
   );
 });
 
@@ -669,9 +647,7 @@ test("summariseMutation reports timeout coveredBy median, p90 and max", () => {
     /Timeout coveredBy fan-out: median \*\*2\.5\*\*, p90 \*\*10\*\*, max 10 \(n=4\)/u,
   );
   assert.ok(
-    summary.console.some((line) =>
-      line.includes("timeoutFanOut=median=2.5 p90=10 max=10 n=4"),
-    ),
+    summary.console.some((line) => line.includes("timeoutFanOut=median=2.5 p90=10 max=10 n=4")),
   );
 });
 
@@ -714,10 +690,7 @@ test("summariseMutation counts kills separately from timeouts for strict kills",
   const summary = summariseMutation({ report: input, lcov: "" });
 
   // Assert
-  assert.match(
-    summary.markdown,
-    /Strict kills \(timeouts excluded\): \*\*50\.00%\*\*/u,
-  );
+  assert.match(summary.markdown, /Strict kills \(timeouts excluded\): \*\*50\.00%\*\*/u);
   assert.match(summary.markdown, /\*\*100\.00%\*\*/u);
   assert.match(summary.console[0] ?? "", /strict=50\.00%/u);
 });
@@ -727,20 +700,11 @@ test("summariseMutation counts survivor lines without covered lines for uncovere
   const input: MutationReport = {
     files: {
       "scripts/core/noisy.mts": {
-        mutants: [
-          mutant("Survived", 3),
-          mutant("Survived", 4),
-          mutant("NoCoverage", 5),
-        ],
+        mutants: [mutant("Survived", 3), mutant("Survived", 4), mutant("NoCoverage", 5)],
       },
     },
   };
-  const lcov = [
-    "SF:scripts/core/noisy.mts",
-    "DA:3,1",
-    "DA:4,0",
-    "end_of_record",
-  ].join("\n");
+  const lcov = ["SF:scripts/core/noisy.mts", "DA:3,1", "DA:4,0", "end_of_record"].join("\n");
 
   // Act
   const summary = summariseMutation({ report: input, lcov });
@@ -768,10 +732,7 @@ test("summariseMutation includes only Survived and NoCoverage in the survivor le
   const summary = summariseMutation({ report: input, lcov: "" });
 
   // Assert
-  assert.match(
-    summary.ledger,
-    /^file,line,column,status,mutator,replacement$/mu,
-  );
+  assert.match(summary.ledger, /^file,line,column,status,mutator,replacement$/mu);
   assert.match(summary.ledger, /scripts\/core\/a\.mts,3,1,Survived,/u);
   assert.match(summary.ledger, /scripts\/core\/a\.mts,4,1,NoCoverage,/u);
   assert.match(summary.ledger, /"a ""b"""/u);
@@ -840,11 +801,7 @@ test("summariseMutation renders exact markdown tables and console summary lines"
   const input: MutationReport = {
     files: {
       "scripts/core/b.mts": {
-        mutants: [
-          mutant("Killed", 1),
-          mutant("Survived", 2),
-          mutant("NoCoverage", 3),
-        ],
+        mutants: [mutant("Killed", 1), mutant("Survived", 2), mutant("NoCoverage", 3)],
       },
       "scripts/core/a.mts": {
         mutants: [mutant("Timeout", 2, { coveredBy: ["1", "2"] })],
@@ -861,9 +818,7 @@ test("summariseMutation renders exact markdown tables and console summary lines"
       "tests/empty.test.mts": { tests: [] },
     },
   };
-  const lcov = ["SF:scripts/core/b.mts", "DA:2,1", "end_of_record", ""].join(
-    "\n",
-  );
+  const lcov = ["SF:scripts/core/b.mts", "DA:2,1", "end_of_record", ""].join("\n");
 
   // Act
   const summary = summariseMutation({
@@ -1121,9 +1076,7 @@ test("compareReport groups churn by module and keeps moved rows neutral", () => 
   const report = compareReport(diff);
 
   // Assert
-  assert.deepEqual(report.rows, [
-    { file: "lib/a.mts", added: 1, removed: 0, converted: 0 },
-  ]);
+  assert.deepEqual(report.rows, [{ file: "lib/a.mts", added: 1, removed: 0, converted: 0 }]);
   assert.equal(report.totals.unchanged, 1);
 });
 

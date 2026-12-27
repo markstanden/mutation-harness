@@ -12,10 +12,7 @@ import {
   type ReportIo,
 } from "./mutation-commands.mts";
 import type { MutationConfig } from "./mutation-config.mts";
-import {
-  DEFAULT_MUTATION_CONCURRENCY,
-  parseMutationConcurrency,
-} from "./mutation-concurrency.mts";
+import { DEFAULT_MUTATION_CONCURRENCY, parseMutationConcurrency } from "./mutation-concurrency.mts";
 import {
   buildStrykerJsConfig,
   dotNetConfigPath,
@@ -123,16 +120,11 @@ function auditStepFailed(
   label: string,
   status: number,
 ): number {
-  environment.stderr.write(
-    `mutation audit step failed: ${label} (status ${status})\n`,
-  );
+  environment.stderr.write(`mutation audit step failed: ${label} (status ${status})\n`);
   return status;
 }
 
-function runCoverageStep(
-  environment: MutationAuditEnvironment,
-  concurrency: number,
-): number {
+function runCoverageStep(environment: MutationAuditEnvironment, concurrency: number): number {
   const io = {
     ...reportIo(environment),
     copyFile: environment.copyFile,
@@ -162,9 +154,7 @@ function runDotNetTargets(
     stream: true,
   });
   if (restore.status !== 0) {
-    environment.stderr.write(
-      commandFailureMessage("dotnet tool restore", restore),
-    );
+    environment.stderr.write(commandFailureMessage("dotnet tool restore", restore));
     return auditStepFailed(environment, "dotnet tool restore", restore.status);
   }
   for (const target of targets) {
@@ -181,10 +171,7 @@ function runDotNetTargets(
         "--config-file",
         configPath,
         "--output",
-        repoPath(
-          environment.root,
-          dotNetOutputDir(environment.config.setup, target.name),
-        ),
+        repoPath(environment.root, dotNetOutputDir(environment.config.setup, target.name)),
         "--concurrency",
         String(concurrency),
       ],
@@ -195,14 +182,8 @@ function runDotNetTargets(
       },
     );
     if (result.status !== 0) {
-      environment.stderr.write(
-        commandFailureMessage(`dotnet stryker ${target.name}`, result),
-      );
-      return auditStepFailed(
-        environment,
-        `dotnet ${target.name}`,
-        result.status,
-      );
+      environment.stderr.write(commandFailureMessage(`dotnet stryker ${target.name}`, result));
+      return auditStepFailed(environment, `dotnet ${target.name}`, result.status);
     }
   }
   return 0;
@@ -222,12 +203,7 @@ function selectTapTestFiles(
 ): TestSelectionResult {
   const result = environment.runner(
     GIT_PATH,
-    [
-      "ls-files",
-      "-co",
-      "--exclude-standard",
-      ...(stryker.testGlobs as readonly string[]),
-    ],
+    ["ls-files", "-co", "--exclude-standard", ...(stryker.testGlobs as readonly string[])],
     {
       cwd: environment.root,
       env: environment.env,
@@ -261,18 +237,12 @@ function writeGeneratedStrykerConfig(
     concurrency,
     testFiles,
   });
-  const path = repoPath(
-    environment.root,
-    setupStrykerConfigPath(environment.config.setup),
-  );
+  const path = repoPath(environment.root, setupStrykerConfigPath(environment.config.setup));
   environment.writeFile(path, renderStrykerJsConfigModule(config));
   return { kind: "ok", path };
 }
 
-function strykerCommandLine(
-  configPath: string,
-  extraArgs: readonly string[],
-): string {
+function strykerCommandLine(configPath: string, extraArgs: readonly string[]): string {
   return [
     "node",
     shellQuote(STRYKER_CORE_SCRIPT),
@@ -288,10 +258,7 @@ function shellCommandForAudit(
   extraArgs: readonly string[],
 ): string {
   const command = strykerCommandLine(configPath, extraArgs);
-  const logPath = repoPath(
-    environment.root,
-    setupRunLogPath(environment.config.setup),
-  );
+  const logPath = repoPath(environment.root, setupRunLogPath(environment.config.setup));
   return `${command} 2>&1 | tee ${shellQuote(logPath)}`;
 }
 
@@ -301,22 +268,13 @@ function runStrykerStep(
   concurrency: number,
   extraArgs: readonly string[],
 ): number {
-  const generated = writeGeneratedStrykerConfig(
-    environment,
-    stryker,
-    concurrency,
-  );
+  const generated = writeGeneratedStrykerConfig(environment, stryker, concurrency);
   if (generated.kind === "error") {
     return generated.status;
   }
   const result = environment.runner(
     BASH_PATH,
-    [
-      "-o",
-      "pipefail",
-      "-c",
-      shellCommandForAudit(environment, generated.path, extraArgs),
-    ],
+    ["-o", "pipefail", "-c", shellCommandForAudit(environment, generated.path, extraArgs)],
     {
       cwd: strykerCwd(environment.root, stryker.cwd),
       env: {
@@ -350,9 +308,7 @@ function runReportStep(
  * @param environment The repository, validated config, arguments and effects.
  * @returns Zero on success, two on a usage or concurrency error, or the failed step's status.
  */
-export function runMutationAuditCli(
-  environment: MutationAuditEnvironment,
-): number {
+export function runMutationAuditCli(environment: MutationAuditEnvironment): number {
   const command = parseAuditArgs(environment.args);
   if (command.kind === "help") {
     environment.stdout.write(mutationAuditUsage());
@@ -362,17 +318,13 @@ export function runMutationAuditCli(
     environment.stderr.write(`${command.message}\n${mutationAuditUsage()}`);
     return 2;
   }
-  const concurrency = parseMutationConcurrency(
-    environment.env.MUTATION_CONCURRENCY,
-  );
+  const concurrency = parseMutationConcurrency(environment.env.MUTATION_CONCURRENCY);
   if (concurrency.kind === "error") {
     environment.stderr.write(`${concurrency.message}\n`);
     return 2;
   }
 
-  environment.mkdir(
-    repoPath(environment.root, setupArtefactDir(environment.config.setup)),
-  );
+  environment.mkdir(repoPath(environment.root, setupArtefactDir(environment.config.setup)));
 
   const dotnetTargets = environment.config.dotnet ?? [];
   const stryker = environment.config.stryker;
@@ -390,12 +342,7 @@ export function runMutationAuditCli(
       : [
           {
             label: "dotnet",
-            run: () =>
-              runDotNetTargets(
-                environment,
-                dotnetTargets,
-                concurrency.concurrency,
-              ),
+            run: () => runDotNetTargets(environment, dotnetTargets, concurrency.concurrency),
           },
         ]),
     ...(stryker === undefined
@@ -418,8 +365,7 @@ export function runMutationAuditCli(
     },
     {
       label: "baseline",
-      run: () =>
-        runReportStep(environment, "baseline", (io) => runBaseline(io)),
+      run: () => runReportStep(environment, "baseline", (io) => runBaseline(io)),
     },
   ];
   for (const step of steps) {
@@ -453,9 +399,7 @@ function parseDryArgs(
  * @param environment The repository, validated config, arguments and effects.
  * @returns Zero on success, two on usage/concurrency/missing StrykerJS, or the command status.
  */
-export function runMutationDryCli(
-  environment: MutationAuditEnvironment,
-): number {
+export function runMutationDryCli(environment: MutationAuditEnvironment): number {
   const command = parseDryArgs(environment.args);
   if (command.kind === "help") {
     environment.stdout.write(mutationAuditUsage());
@@ -470,21 +414,13 @@ export function runMutationDryCli(
     environment.stderr.write("no stryker audit configured for dry run\n");
     return 2;
   }
-  const concurrency = parseMutationConcurrency(
-    environment.env.MUTATION_CONCURRENCY,
-  );
+  const concurrency = parseMutationConcurrency(environment.env.MUTATION_CONCURRENCY);
   if (concurrency.kind === "error") {
     environment.stderr.write(`${concurrency.message}\n`);
     return 2;
   }
-  environment.mkdir(
-    repoPath(environment.root, setupArtefactDir(environment.config.setup)),
-  );
-  const generated = writeGeneratedStrykerConfig(
-    environment,
-    stryker,
-    concurrency.concurrency,
-  );
+  environment.mkdir(repoPath(environment.root, setupArtefactDir(environment.config.setup)));
+  const generated = writeGeneratedStrykerConfig(environment, stryker, concurrency.concurrency);
   if (generated.kind === "error") {
     return generated.status;
   }
@@ -498,9 +434,7 @@ export function runMutationDryCli(
     stream: true,
   });
   if (result.status !== 0) {
-    environment.stderr.write(
-      commandFailureMessage("StrykerJS dry run", result),
-    );
+    environment.stderr.write(commandFailureMessage("StrykerJS dry run", result));
     return result.status;
   }
   return 0;

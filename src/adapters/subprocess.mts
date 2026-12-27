@@ -2,10 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 
-import type {
-  MutationCommandOptions,
-  MutationCommandResult,
-} from "../core/mutation-commands.mts";
+import type { MutationCommandOptions, MutationCommandResult } from "../core/mutation-commands.mts";
 
 /** The subprocess capability the audit orchestrator depends on. */
 export interface SubprocessPort {

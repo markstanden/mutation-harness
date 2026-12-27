@@ -36,9 +36,7 @@ for (const { name, user, base } of [
     );
     assert.equal(lines.includes(`USER ${user}`), true);
     assert.equal(
-      lines.includes(
-        'ENTRYPOINT ["node", "/opt/mutation-harness/src/cli/main.mts"]',
-      ),
+      lines.includes('ENTRYPOINT ["node", "/opt/mutation-harness/src/cli/main.mts"]'),
       true,
     );
     assert.equal(lines.includes("WORKDIR /work"), true);
@@ -54,10 +52,7 @@ for (const { name, user, base } of [
     const content = readContainerfile(name);
 
     // Assert
-    assert.match(
-      content,
-      /apt-get install -y --no-install-recommends git procps/u,
-    );
+    assert.match(content, /apt-get install -y --no-install-recommends git procps/u);
     assert.match(content, /rm -rf \/var\/lib\/apt\/lists/u);
   });
 
@@ -66,10 +61,7 @@ for (const { name, user, base } of [
     const content = readContainerfile(name);
 
     // Assert
-    assert.match(
-      content,
-      /COPY package\.json \/opt\/mutation-harness\/package\.json/u,
-    );
+    assert.match(content, /COPY package\.json \/opt\/mutation-harness\/package\.json/u);
     assert.match(content, /COPY src \/opt\/mutation-harness\/src/u);
     assert.doesNotMatch(
       content,
@@ -104,10 +96,7 @@ function readImageDeps(): {
       readFileSync(new URL("../image/package.json", import.meta.url), "utf8"),
     ) as { private?: boolean; dependencies?: Record<string, string> },
     lockfile: JSON.parse(
-      readFileSync(
-        new URL("../image/package-lock.json", import.meta.url),
-        "utf8",
-      ),
+      readFileSync(new URL("../image/package-lock.json", import.meta.url), "utf8"),
     ) as {
       packages?: Record<string, { dependencies?: Record<string, string> }>;
     },
@@ -127,10 +116,7 @@ test("image dependency manifest pins StrykerJS, both runners, unified TypeScript
     typescript: "6.0.3",
     vitest: "5.1.2",
   });
-  assert.deepEqual(
-    lockfile.packages?.[""]?.dependencies,
-    manifest.dependencies,
-  );
+  assert.deepEqual(lockfile.packages?.[""]?.dependencies, manifest.dependencies);
 });
 
 test("Containerfile.dotnet copies Node and npm from the node image", () => {
@@ -138,10 +124,7 @@ test("Containerfile.dotnet copies Node and npm from the node image", () => {
   const content = readContainerfile("Containerfile.dotnet");
 
   // Assert
-  assert.match(
-    content,
-    /COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node/u,
-  );
+  assert.match(content, /COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node/u);
   assert.match(content, /npm-cli\.js \/usr\/local\/bin\/npm/u);
   assert.match(content, /npx-cli\.js \/usr\/local\/bin\/npx/u);
 });

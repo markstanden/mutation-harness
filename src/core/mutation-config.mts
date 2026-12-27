@@ -155,8 +155,7 @@ function parseImage(value: unknown): ImageResult {
   if (!DIGEST_PIN.test(value)) {
     return {
       kind: "error",
-      message:
-        "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+      message: "image must be a digest-pinned reference ending in @sha256:<64 hex>",
     };
   }
   const reference = value.slice(0, value.indexOf("@"));
@@ -185,9 +184,7 @@ interface StrykerRunnerFields {
   readonly vitestConfigFile?: string;
 }
 
-function parseTapFields(
-  value: Record<string, unknown>,
-): StrykerRunnerFields | string {
+function parseTapFields(value: Record<string, unknown>): StrykerRunnerFields | string {
   if (value.vitestConfigFile !== undefined) {
     return "stryker.vitestConfigFile is not valid for the tap runner";
   }
@@ -197,9 +194,7 @@ function parseTapFields(
   return { runner: "tap", testGlobs: [...value.testGlobs] };
 }
 
-function parseVitestFields(
-  value: Record<string, unknown>,
-): StrykerRunnerFields | string {
+function parseVitestFields(value: Record<string, unknown>): StrykerRunnerFields | string {
   if (value.testGlobs !== undefined) {
     return "stryker.testGlobs is not valid for the vitest runner";
   }
@@ -209,9 +204,7 @@ function parseVitestFields(
   return { runner: "vitest", vitestConfigFile: value.vitestConfigFile };
 }
 
-function parseRunnerFields(
-  value: Record<string, unknown>,
-): StrykerRunnerFields | string {
+function parseRunnerFields(value: Record<string, unknown>): StrykerRunnerFields | string {
   const runner = value.runner;
   if (runner !== "tap" && runner !== "vitest") {
     return 'stryker.runner must be "tap" or "vitest"';
@@ -253,27 +246,18 @@ function parseOptionalNumber(
   return isValid(value) ? value : message;
 }
 
-function parseThresholdNumber(
-  value: unknown,
-  field: "high" | "low",
-): number | undefined | string {
+function parseThresholdNumber(value: unknown, field: "high" | "low"): number | undefined | string {
   if (value === undefined) {
     return undefined;
   }
-  return isFiniteNumber(value)
-    ? value
-    : `stryker.thresholds.${field} must be a number`;
+  return isFiniteNumber(value) ? value : `stryker.thresholds.${field} must be a number`;
 }
 
-function parseThresholdBreak(
-  value: unknown,
-): number | null | undefined | string {
+function parseThresholdBreak(value: unknown): number | null | undefined | string {
   if (value === undefined || value === null) {
     return value;
   }
-  return isFiniteNumber(value)
-    ? value
-    : "stryker.thresholds.break must be a number or null";
+  return isFiniteNumber(value) ? value : "stryker.thresholds.break must be a number or null";
 }
 
 function buildThresholds(
@@ -288,9 +272,7 @@ function buildThresholds(
   };
 }
 
-function parseThresholds(
-  value: unknown,
-): MutationConfigStrykerThresholds | string {
+function parseThresholds(value: unknown): MutationConfigStrykerThresholds | string {
   if (!isRecord(value)) {
     return "stryker.thresholds must be an object";
   }
@@ -389,9 +371,7 @@ function parseModes(value: Record<string, unknown>): StrykerModes | string {
 
 type StrykerOptions = StrykerPins & StrykerModes;
 
-function parseStrykerOptions(
-  value: Record<string, unknown>,
-): StrykerOptions | string {
+function parseStrykerOptions(value: Record<string, unknown>): StrykerOptions | string {
   const pins = parsePins(value);
   if (typeof pins === "string") {
     return pins;
@@ -422,9 +402,7 @@ function assembleStryker(
   };
 }
 
-function parseStryker(
-  value: Record<string, unknown>,
-): MutationConfigStryker | string {
+function parseStryker(value: Record<string, unknown>): MutationConfigStryker | string {
   if (!isNonEmptyString(value.cwd)) {
     return "stryker.cwd must be a non-empty string";
   }
@@ -447,10 +425,7 @@ function parseStryker(
   return assembleStryker(value.cwd, runner, mutate, excludedTests, options);
 }
 
-function parseDotNetTarget(
-  value: unknown,
-  index: number,
-): MutationConfigDotNetTarget | string {
+function parseDotNetTarget(value: unknown, index: number): MutationConfigDotNetTarget | string {
   if (!isRecord(value)) {
     return `dotnet[${index}] must be an object`;
   }
@@ -470,9 +445,7 @@ function parseDotNetTarget(
   };
 }
 
-function parseDotNet(
-  value: unknown,
-): readonly MutationConfigDotNetTarget[] | string {
+function parseDotNet(value: unknown): readonly MutationConfigDotNetTarget[] | string {
   if (!Array.isArray(value)) {
     return "dotnet must be an array";
   }
@@ -491,18 +464,11 @@ const SETUP_NAME = /^[a-z][a-z0-9-]*$/u;
 
 type RawSetups = Readonly<Record<string, Record<string, unknown>>>;
 
-function validateSetupOptions(
-  name: string,
-  raw: Record<string, unknown>,
-): string | null {
+function validateSetupOptions(name: string, raw: Record<string, unknown>): string | null {
   if (name === "default" && raw.extends !== undefined) {
     return "setups.default must not declare extends";
   }
-  if (
-    name !== "default" &&
-    raw.extends !== undefined &&
-    raw.extends !== "default"
-  ) {
+  if (name !== "default" && raw.extends !== undefined && raw.extends !== "default") {
     return `setups.${name}.extends must be "default"`;
   }
   if (raw.stryker !== undefined && !isRecord(raw.stryker)) {
@@ -588,9 +554,7 @@ function parseSetupValue(
   };
 }
 
-function parseSetups(
-  value: unknown,
-): Readonly<Record<string, MutationSetup>> | string {
+function parseSetups(value: unknown): Readonly<Record<string, MutationSetup>> | string {
   const rawSetups = validateSetupMap(value);
   if (typeof rawSetups === "string") {
     return rawSetups;
@@ -624,9 +588,7 @@ function checkSchemaVersion(input: Record<string, unknown>): string | null {
  * @param input The parsed JSON value.
  * @returns The validated config or a stable validation error.
  */
-export function parseMutationConfig(
-  input: unknown,
-): MutationHarnessConfigResult {
+export function parseMutationConfig(input: unknown): MutationHarnessConfigResult {
   if (!isRecord(input)) {
     return error("mutation config must be an object");
   }
@@ -672,9 +634,7 @@ export function selectMutationSetup(
   config: MutationHarnessConfig,
   name = "default",
 ): MutationConfigResult {
-  const setup = Object.hasOwn(config.setups, name)
-    ? config.setups[name]
-    : undefined;
+  const setup = Object.hasOwn(config.setups, name) ? config.setups[name] : undefined;
   if (setup === undefined) {
     return { kind: "error", message: `unknown mutation setup: ${name}` };
   }
@@ -697,9 +657,7 @@ export function selectMutationSetup(
  * @param text The config file's text.
  * @returns The validated config or a stable JSON/validation error.
  */
-export function parseMutationConfigText(
-  text: string,
-): MutationHarnessConfigResult {
+export function parseMutationConfigText(text: string): MutationHarnessConfigResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

@@ -224,9 +224,7 @@ function makeWorkspace({
   const configHostPath = join(root, configPath);
   writeFileSync(
     configHostPath,
-    typeof config === "string"
-      ? `${config}\n`
-      : `${JSON.stringify(config, null, 4)}\n`,
+    typeof config === "string" ? `${config}\n` : `${JSON.stringify(config, null, 4)}\n`,
   );
   const binDir = join(root, "bin");
   mkdirSync(binDir);
@@ -270,9 +268,7 @@ function makeWorkspace({
         env: { ...env, ...extraEnv },
         encoding: "utf8",
       });
-      const calls = existsSync(logPath)
-        ? parseCalls(readFileSync(logPath, "utf8"))
-        : [];
+      const calls = existsSync(logPath) ? parseCalls(readFileSync(logPath, "utf8")) : [];
       return {
         status: result.status ?? 1,
         stdout: result.stdout ?? "",
@@ -281,10 +277,7 @@ function makeWorkspace({
       };
     },
     readConfig() {
-      return JSON.parse(readFileSync(configHostPath, "utf8")) as Record<
-        string,
-        unknown
-      >;
+      return JSON.parse(readFileSync(configHostPath, "utf8")) as Record<string, unknown>;
     },
     writeConfig(next, path = configPath) {
       writeFileSync(
@@ -373,10 +366,7 @@ for (const invalid of ["-1", "0", "abc", "08", " 4", "4 "]) {
 
     // Assert
     assert.equal(result.status, 2);
-    assert.match(
-      result.stderr,
-      /^MUTATION_CONCURRENCY must be a positive integer; got: /u,
-    );
+    assert.match(result.stderr, /^MUTATION_CONCURRENCY must be a positive integer; got: /u);
     assert.equal(result.calls.length, 0);
   });
 }
@@ -401,10 +391,7 @@ test("host launcher audit runs detached with the configured image", (t) => {
   assert.equal(runArgs.includes(IMAGE), true);
   assert.deepEqual(runArgs.slice(-3), ["audit", "--config", CONFIG_PATH]);
   assert.match(result.stdout, /started mutation-audit; follow logs:/u);
-  assert.match(
-    result.stdout,
-    /stop gracefully: podman stop -t 120 mutation-audit/u,
-  );
+  assert.match(result.stdout, /stop gracefully: podman stop -t 120 mutation-audit/u);
 });
 
 test("host launcher audit applies default concurrency caps", (t) => {
@@ -474,12 +461,7 @@ test("host launcher audit --foreground --force builds an attached force command"
   const runArgs = runCall(result);
   assert.equal(runArgs.includes("--rm"), true);
   assert.equal(runArgs.includes("-d"), false);
-  assert.deepEqual(runArgs.slice(-4), [
-    "audit",
-    "--config",
-    CONFIG_PATH,
-    "--force",
-  ]);
+  assert.deepEqual(runArgs.slice(-4), ["audit", "--config", CONFIG_PATH, "--force"]);
   assert.equal(result.stdout, "");
 });
 
@@ -507,12 +489,7 @@ test("host launcher audit honours a custom --config path", (t) => {
   });
 
   // Act
-  const result = workspace.run([
-    "audit",
-    "--config",
-    customPath,
-    "--foreground",
-  ]);
+  const result = workspace.run(["audit", "--config", customPath, "--foreground"]);
 
   // Assert
   assert.equal(result.status, 0);
@@ -537,10 +514,7 @@ test("host launcher unpinned config reports the latest default", (t) => {
     /no image pin in tools\/mutation\/mutation-harness\.config\.json; using .*:latest/u,
   );
   const runArgs = runCall(result);
-  assert.equal(
-    runArgs.includes("ghcr.io/markstanden/mutation-harness-node:latest"),
-    true,
-  );
+  assert.equal(runArgs.includes("ghcr.io/markstanden/mutation-harness-node:latest"), true);
 });
 
 test("host launcher rejects an explicit latest image pin before podman", (t) => {
@@ -628,10 +602,7 @@ test("host launcher fails when inspecting the existing container fails", (t) => 
 
   // Assert
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /failed to inspect mutation container mutation-audit/u,
-  );
+  assert.match(result.stderr, /failed to inspect mutation container mutation-audit/u);
   assert.equal(
     result.calls.some((call) => call.args[0] === "run"),
     false,
@@ -651,10 +622,7 @@ test("host launcher fails when removing a stale container fails", (t) => {
 
   // Assert
   assert.equal(result.status, 1);
-  assert.match(
-    result.stderr,
-    /failed to remove stale mutation container mutation-audit/u,
-  );
+  assert.match(result.stderr, /failed to remove stale mutation container mutation-audit/u);
   assert.equal(
     result.calls.some((call) => call.args[0] === "run"),
     false,
@@ -1001,10 +969,7 @@ test("host launcher version reports an unpinned dotnet default", (t) => {
 
   // Assert
   assert.equal(result.status, 0);
-  assert.equal(
-    result.stdout,
-    `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`,
-  );
+  assert.equal(result.stdout, `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`);
 });
 
 test("host launcher version reports the schema v3 default setup image", (t) => {
@@ -1016,10 +981,7 @@ test("host launcher version reports the schema v3 default setup image", (t) => {
 
   // Assert
   assert.equal(result.status, 0);
-  assert.equal(
-    result.stdout,
-    `mutation-harness unknown\nimage ${REPO}:latest (unpinned)\n`,
-  );
+  assert.equal(result.stdout, `mutation-harness unknown\nimage ${REPO}:latest (unpinned)\n`);
 });
 
 test("host launcher version reports a schema v3 dotnet default setup image", (t) => {
@@ -1033,10 +995,7 @@ test("host launcher version reports a schema v3 dotnet default setup image", (t)
 
   // Assert
   assert.equal(result.status, 0);
-  assert.equal(
-    result.stdout,
-    `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`,
-  );
+  assert.equal(result.stdout, `mutation-harness unknown\nimage ${DOTNET_REPO}:latest (unpinned)\n`);
 });
 
 test("host launcher version reports an invalid pin", (t) => {
@@ -1087,10 +1046,7 @@ test("host launcher update latest pins the newest release tag digest", (t) => {
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.2.0`]);
   assert.match(result.stdout, /working-tree change — commit it/u);
-  assert.match(
-    result.stdout,
-    new RegExp(newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
-  );
+  assert.match(result.stdout, new RegExp(newPin.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
 });
 
 test("host launcher update installs the launcher at the release tag", (t) => {
@@ -1150,10 +1106,7 @@ test("host launcher update accepts split-line image formatting", (t) => {
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
   assert.deepEqual(workspace.readConfig().coverage, CONFIG.coverage);
 });
 
@@ -1166,10 +1119,7 @@ test("host launcher update leaves the launcher untouched when pin staging fails"
     FAKE_GIT_TAGS: "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b\trefs/tags/v1.2.0",
     FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
   };
-  const launcherBefore = readFileSync(
-    join(workspace.binDir, "mutation-harness"),
-    "utf8",
-  );
+  const launcherBefore = readFileSync(join(workspace.binDir, "mutation-harness"), "utf8");
   const configDir = join(workspace.root, "tools", "mutation");
   chmodSync(configDir, 0o500);
   let result: ReturnType<typeof workspace.run>;
@@ -1183,10 +1133,7 @@ test("host launcher update leaves the launcher untouched when pin staging fails"
   // Assert
   assert.notEqual(result.status, 0);
   assert.equal(workspace.readConfig().image, OLD_IMAGE);
-  assert.equal(
-    readFileSync(join(workspace.binDir, "mutation-harness"), "utf8"),
-    launcherBefore,
-  );
+  assert.equal(readFileSync(join(workspace.binDir, "mutation-harness"), "utf8"), launcherBefore);
 });
 
 test("host launcher update accepts an explicit release tag", (t) => {
@@ -1204,10 +1151,7 @@ test("host launcher update accepts an explicit release tag", (t) => {
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v1.3.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v1.3.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.3.0`]);
 });
@@ -1236,10 +1180,7 @@ test("host launcher update pins an unpinned dotnet config on the dotnet image", 
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
 });
@@ -1257,10 +1198,7 @@ test("host launcher update pins an unpinned schema v3 config on the default setu
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.2.0`]);
 });
@@ -1280,10 +1218,7 @@ test("host launcher update pins an unpinned schema v3 dotnet default config on t
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${DOTNET_REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${DOTNET_REPO}:v1.2.0`]);
 });
@@ -1321,10 +1256,7 @@ test("host launcher update writes a valid pin into an empty config object", (t) 
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
 });
 
 test("host launcher update leaves the config untouched when launcher install fails", (t) => {
@@ -1362,10 +1294,7 @@ test("host launcher update latest ignores non-release and prerelease tags", (t) 
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v1.10.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v1.10.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", `${REPO}:v1.10.0`]);
 });
@@ -1376,8 +1305,7 @@ test("host launcher update accepts an out-of-order numeric release tag list", (t
     config: { ...CONFIG, image: OLD_IMAGE },
   });
   const env = {
-    FAKE_GIT_TAGS:
-      "aaa\trefs/tags/v1.2.0\nbbb\trefs/tags/v2.0.0\nccc\trefs/tags/v1.10.0",
+    FAKE_GIT_TAGS: "aaa\trefs/tags/v1.2.0\nbbb\trefs/tags/v2.0.0\nccc\trefs/tags/v1.10.0",
     FAKE_REPO_DIGEST: `${REPO}@sha256:${NEW_DIGEST_HEX}`,
   };
 
@@ -1386,10 +1314,7 @@ test("host launcher update accepts an out-of-order numeric release tag list", (t
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `${REPO}:v2.0.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `${REPO}:v2.0.0@sha256:${NEW_DIGEST_HEX}`);
 });
 
 test("host launcher update keeps a single-component repository reference", (t) => {
@@ -1410,10 +1335,7 @@ test("host launcher update keeps a single-component repository reference", (t) =
 
   // Assert
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(
-    workspace.readConfig().image,
-    `myimage:v1.2.0@sha256:${NEW_DIGEST_HEX}`,
-  );
+  assert.equal(workspace.readConfig().image, `myimage:v1.2.0@sha256:${NEW_DIGEST_HEX}`);
   const pullCall = result.calls.find((call) => call.args[0] === "pull");
   assert.deepEqual(pullCall?.args, ["pull", "myimage:v1.2.0"]);
 });
@@ -1767,13 +1689,7 @@ test("host launcher dry forwards --setup=<name> to the engine", (t) => {
   // Assert
   assert.equal(result.status, 0, result.stderr);
   const runArgs = runCall(result);
-  assert.deepEqual(runArgs.slice(-5), [
-    "dry",
-    "--config",
-    CONFIG_PATH,
-    "--setup",
-    "trial",
-  ]);
+  assert.deepEqual(runArgs.slice(-5), ["dry", "--config", CONFIG_PATH, "--setup", "trial"]);
 });
 
 test("host launcher summary forwards --setup to the engine", (t) => {
@@ -1786,13 +1702,7 @@ test("host launcher summary forwards --setup to the engine", (t) => {
   // Assert
   assert.equal(result.status, 0, result.stderr);
   const runArgs = runCall(result);
-  assert.deepEqual(runArgs.slice(-5), [
-    "summary",
-    "--config",
-    CONFIG_PATH,
-    "--setup",
-    "trial",
-  ]);
+  assert.deepEqual(runArgs.slice(-5), ["summary", "--config", CONFIG_PATH, "--setup", "trial"]);
 });
 
 // Why not use property here: four fixed argument-shape rejection cases, not a generated input domain.
