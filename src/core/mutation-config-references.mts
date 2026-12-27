@@ -63,10 +63,7 @@ function definedCoverageCommand(defined: unknown): unknown {
   return (node as Record<string, unknown>).command;
 }
 
-function coverageAlignmentError(
-  config: MutationConfig,
-  io: MutationReferenceIo,
-): string | null {
+function coverageAlignmentError(config: MutationConfig, io: MutationReferenceIo): string | null {
   if (config.coverage === undefined) {
     return null;
   }
@@ -86,10 +83,7 @@ function coverageAlignmentError(
   return null;
 }
 
-function strykerReferenceError(
-  config: MutationConfig,
-  io: MutationReferenceIo,
-): string | null {
+function strykerReferenceError(config: MutationConfig, io: MutationReferenceIo): string | null {
   const stryker = config.stryker;
   if (stryker === undefined) {
     return null;
@@ -114,10 +108,7 @@ function strykerReferenceError(
   );
 }
 
-function dotNetReferenceError(
-  config: MutationConfig,
-  io: MutationReferenceIo,
-): string | null {
+function dotNetReferenceError(config: MutationConfig, io: MutationReferenceIo): string | null {
   for (const [index, target] of (config.dotnet ?? []).entries()) {
     const targetError = missingPath(
       io,

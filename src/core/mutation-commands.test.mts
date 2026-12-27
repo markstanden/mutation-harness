@@ -107,8 +107,7 @@ function reportHarness({
   config = CONFIG,
   files = {
     ".mutation-testing/report.json": REPORT,
-    ".mutation-testing/lcov.info":
-      "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    ".mutation-testing/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     ".mutation-testing/core/reports/mutation-report.json": DOTNET_REPORT,
     ".mutation-testing/run.log": "net 42.5 ms",
   },
@@ -167,10 +166,7 @@ test("commandFailureMessage includes status, spawn error and stderr", () => {
   });
 
   // Assert
-  assert.equal(
-    message,
-    "audit step failed (status 9)\nerror: spawn failed\nstderr: boom\n",
-  );
+  assert.equal(message, "audit step failed (status 9)\nerror: spawn failed\nstderr: boom\n");
 });
 
 test("commandFailureMessage omits empty error and stderr detail", () => {
@@ -259,10 +255,7 @@ test("runCoverage fails when the coverage command does not write lcov", () => {
 
   // Assert
   assert.equal(status, 1);
-  assert.match(
-    calls[2] ?? "",
-    /^error Missing coverage report \/repo\/coverage\/lcov\.info/u,
-  );
+  assert.match(calls[2] ?? "", /^error Missing coverage report \/repo\/coverage\/lcov\.info/u);
 });
 
 test("runSummary writes summary markdown and survivor ledger for a configured script audit", () => {
@@ -292,8 +285,7 @@ test("runSummary reads and writes within the named setup artefact directory", ()
     config: { ...CONFIG, setup: "trial" },
     files: {
       ".mutation-testing/trial/report.json": REPORT,
-      ".mutation-testing/trial/lcov.info":
-        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
       ".mutation-testing/trial/run.log": "net 42.5 ms",
     },
   });
@@ -406,10 +398,7 @@ test("runSummary succeeds for a stryker-only config without coverage or lcov", (
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(
-    writes.has("/repo/.mutation-testing/summary/module-summary.md"),
-    true,
-  );
+  assert.equal(writes.has("/repo/.mutation-testing/summary/module-summary.md"), true);
 });
 
 test("runSummary uses an existing lcov for a stryker-only config", () => {
@@ -418,8 +407,7 @@ test("runSummary uses an existing lcov for a stryker-only config", () => {
     config: { schemaVersion: 3, setup: "default", stryker: STRYKER },
     files: {
       ".mutation-testing/report.json": REPORT,
-      ".mutation-testing/lcov.info":
-        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     },
   });
 
@@ -496,10 +484,7 @@ test("runBaseline succeeds for a stryker-only config without lcov", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.match(
-    writes.get("/repo/tools/mutation/BASELINE.md") ?? "",
-    /## Script audit/u,
-  );
+  assert.match(writes.get("/repo/tools/mutation/BASELINE.md") ?? "", /## Script audit/u);
 });
 
 test("runBaseline fails when the optional run log cannot be read", () => {
@@ -550,10 +535,8 @@ test("runBaseline reads and writes within the named setup artefact directory", (
     config: { ...CONFIG, setup: "trial" },
     files: {
       ".mutation-testing/trial/report.json": REPORT,
-      ".mutation-testing/trial/lcov.info":
-        "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
-      ".mutation-testing/trial/core/reports/mutation-report.json":
-        DOTNET_REPORT,
+      ".mutation-testing/trial/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+      ".mutation-testing/trial/core/reports/mutation-report.json": DOTNET_REPORT,
       ".mutation-testing/trial/run.log": "net 42.5 ms",
     },
   });
@@ -564,12 +547,8 @@ test("runBaseline reads and writes within the named setup artefact directory", (
   // Assert
   assert.equal(status, 0);
   assert.deepEqual(mkdirs, ["/repo/.mutation-testing/trial"]);
-  assert.deepEqual(
-    [...writes.keys()],
-    ["/repo/.mutation-testing/trial/BASELINE.md"],
-  );
-  const markdown =
-    writes.get("/repo/.mutation-testing/trial/BASELINE.md") ?? "";
+  assert.deepEqual([...writes.keys()], ["/repo/.mutation-testing/trial/BASELINE.md"]);
+  const markdown = writes.get("/repo/.mutation-testing/trial/BASELINE.md") ?? "";
   assert.match(markdown, /\| Core\s+\|/u);
   assert.match(markdown, /## Script audit/u);
   assert.deepEqual(logs, ["wrote /repo/.mutation-testing/trial/BASELINE.md"]);
@@ -607,10 +586,7 @@ test("runBaseline fails on a missing .NET target report", () => {
 
   // Assert
   assert.equal(status, 1);
-  assert.match(
-    logs[0] ?? "",
-    /Missing mutation report .*mutation-report\.json/u,
-  );
+  assert.match(logs[0] ?? "", /Missing mutation report .*mutation-report\.json/u);
 });
 
 test("runBaseline fails on a missing script report", () => {
@@ -910,10 +886,7 @@ for (const row of [
     assert.equal(status, 1);
     assert.match(
       logs[0] ?? "",
-      new RegExp(
-        `^error Invalid mutation report before\\.json: ${row.fragment}`,
-        "u",
-      ),
+      new RegExp(`^error Invalid mutation report before\\.json: ${row.fragment}`, "u"),
     );
   });
 }

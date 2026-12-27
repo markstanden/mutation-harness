@@ -25,8 +25,7 @@ import {
 } from "./mutation-report.mts";
 
 const LCOV_PATH = "coverage/lcov.info";
-const COMPARE_USAGE =
-  "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]";
+const COMPARE_USAGE = "usage: compare <before.json|before.csv> <after.json|after.csv> [out-dir]";
 
 /** One command result with captured output. */
 export interface MutationCommandResult {
@@ -77,10 +76,7 @@ export function repoPath(base: string, segment: string): string {
  * @param result The failed command result.
  * @returns A diagnostic message with the status and any captured detail.
  */
-export function commandFailureMessage(
-  label: string,
-  result: MutationCommandResult,
-): string {
+export function commandFailureMessage(label: string, result: MutationCommandResult): string {
   const lines = [`${label} failed (status ${result.status})`];
   if (result.error !== undefined && result.error.trim() !== "") {
     lines.push(`error: ${result.error.trim()}`);
@@ -141,11 +137,7 @@ export interface CompareIo extends ReportFileIo {
   log: (line: string) => void;
 }
 
-function readRequiredText(
-  io: ReportFileIo,
-  path: string,
-  missingMessage: string,
-): string | null {
+function readRequiredText(io: ReportFileIo, path: string, missingMessage: string): string | null {
   if (!io.exists(path)) {
     io.error(missingMessage);
     return null;
@@ -182,10 +174,7 @@ function testFilesShapeError(testFiles: unknown): string | null {
     return "expected testFiles to be an object";
   }
   for (const [file, entry] of Object.entries(testFiles)) {
-    if (
-      !isRecord(entry) ||
-      (entry.tests !== undefined && !Array.isArray(entry.tests))
-    ) {
+    if (!isRecord(entry) || (entry.tests !== undefined && !Array.isArray(entry.tests))) {
       return `expected a tests array on ${file}`;
     }
   }
@@ -251,9 +240,7 @@ export function runCoverage(io: CoverageIo): number {
   }
   const lcovPath = repoPath(io.root, LCOV_PATH);
   if (!io.exists(lcovPath)) {
-    io.error(
-      `Missing coverage report ${lcovPath}; the coverage command must write lcov.info.`,
-    );
+    io.error(`Missing coverage report ${lcovPath}; the coverage command must write lcov.info.`);
     return 1;
   }
   const artefactDir = repoPath(io.root, setupArtefactDir(io.config.setup));
@@ -272,9 +259,7 @@ type OptionalNumber =
   | { readonly kind: "ok"; readonly value: number | null }
   | { readonly kind: "error" };
 
-function dryRunNetMs(
-  io: ReportFileIo & { root: string; config: MutationConfig },
-): OptionalNumber {
+function dryRunNetMs(io: ReportFileIo & { root: string; config: MutationConfig }): OptionalNumber {
   const logPath = repoPath(io.root, setupRunLogPath(io.config.setup));
   if (!io.exists(logPath)) {
     return { kind: "ok", value: null };
@@ -287,8 +272,7 @@ function dryRunNetMs(
   }
 }
 
-type TextResult =
-  { readonly kind: "ok"; readonly text: string } | { readonly kind: "error" };
+type TextResult = { readonly kind: "ok"; readonly text: string } | { readonly kind: "error" };
 
 function readScriptLcov(io: ReportIo): TextResult {
   const lcovPath = repoPath(io.root, setupLcovPath(io.config.setup));
@@ -347,10 +331,7 @@ export function runSummary(io: ReportIo): number {
 function readDotNetReports(io: ReportIo): NamedMutationReport[] | null {
   const dotnet: NamedMutationReport[] = [];
   for (const target of io.config.dotnet ?? []) {
-    const path = repoPath(
-      io.root,
-      dotNetReportPath(io.config.setup, target.name),
-    );
+    const path = repoPath(io.root, dotNetReportPath(io.config.setup, target.name));
     const report = readReport(io, path);
     if (report === null) {
       return null;
@@ -421,19 +402,13 @@ export function runBaseline(io: ReportIo): number {
   return 0;
 }
 
-type CompareDiff =
-  | ReturnType<typeof compareMutationReports>
-  | ReturnType<typeof compareSurvivors>;
+type CompareDiff = ReturnType<typeof compareMutationReports> | ReturnType<typeof compareSurvivors>;
 
 type CompareOutcome =
   | { readonly kind: "ok"; readonly diff: CompareDiff }
   | { readonly kind: "error"; readonly status: number };
 
-function compareReportFiles(
-  io: CompareIo,
-  beforePath: string,
-  afterPath: string,
-): CompareOutcome {
+function compareReportFiles(io: CompareIo, beforePath: string, afterPath: string): CompareOutcome {
   const before = readReport(io, beforePath);
   if (before === null) {
     return { kind: "error", status: 1 };
@@ -448,33 +423,18 @@ function compareReportFiles(
   };
 }
 
-function compareLedgerFiles(
-  io: CompareIo,
-  beforePath: string,
-  afterPath: string,
-): CompareOutcome {
-  const beforeText = readRequiredText(
-    io,
-    beforePath,
-    `Missing survivor ledger ${beforePath}.`,
-  );
+function compareLedgerFiles(io: CompareIo, beforePath: string, afterPath: string): CompareOutcome {
+  const beforeText = readRequiredText(io, beforePath, `Missing survivor ledger ${beforePath}.`);
   if (beforeText === null) {
     return { kind: "error", status: 1 };
   }
-  const afterText = readRequiredText(
-    io,
-    afterPath,
-    `Missing survivor ledger ${afterPath}.`,
-  );
+  const afterText = readRequiredText(io, afterPath, `Missing survivor ledger ${afterPath}.`);
   if (afterText === null) {
     return { kind: "error", status: 1 };
   }
   return {
     kind: "ok",
-    diff: compareSurvivors(
-      parseSurvivorsCsv(beforeText),
-      parseSurvivorsCsv(afterText),
-    ),
+    diff: compareSurvivors(parseSurvivorsCsv(beforeText), parseSurvivorsCsv(afterText)),
   };
 }
 
@@ -486,19 +446,13 @@ function compareLedgerFiles(
  */
 export function runCompare(io: CompareIo): number {
   const [beforePath, afterPath, outDir] = io.argv;
-  if (
-    beforePath === undefined ||
-    afterPath === undefined ||
-    io.argv.length > 3
-  ) {
+  if (beforePath === undefined || afterPath === undefined || io.argv.length > 3) {
     io.error(COMPARE_USAGE);
     return 2;
   }
   const beforeIsReport = beforePath.endsWith(".json");
   if (beforeIsReport !== afterPath.endsWith(".json")) {
-    io.error(
-      "compare takes two Stryker report.json files or two survivor CSV ledgers",
-    );
+    io.error("compare takes two Stryker report.json files or two survivor CSV ledgers");
     return 2;
   }
   const outcome = beforeIsReport

@@ -2,8 +2,8 @@
   "name": "mutation-harness",
   "version": "0.3.2",
   "private": true,
-  "type": "module",
   "description": "Shared audit-only mutation-testing engine and container images",
+  "type": "module",
   "scripts": {
     "test": "node --test 'src/**/*.test.mts' 'tests/**/*.test.mts'",
     "test:coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include='src/**/*.mts' --test-coverage-exclude='**/*.test.mts' --test-reporter=lcov --test-reporter-destination=coverage/lcov.info 'src/**/*.test.mts' 'tests/**/*.test.mts'",

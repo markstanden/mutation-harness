@@ -33,9 +33,7 @@ export const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
  * @returns Repo-relative artefact directory.
  */
 export function setupArtefactDir(setup: string): string {
-  return setup === "default"
-    ? ".mutation-testing"
-    : `.mutation-testing/${setup}`;
+  return setup === "default" ? ".mutation-testing" : `.mutation-testing/${setup}`;
 }
 
 /** Repo-relative StrykerJS JSON report path for one setup. */
@@ -121,10 +119,7 @@ export function compareCodeUnits(left: string, right: string): number {
  * @param excludedTests Repository-relative test paths to drop.
  * @returns Selected test paths in codepoint order.
  */
-export function selectTestFiles(
-  gitFiles: string,
-  excludedTests: ReadonlySet<string>,
-): string[] {
+export function selectTestFiles(gitFiles: string, excludedTests: ReadonlySet<string>): string[] {
   return gitFiles
     .split("\n")
     .map((file) => file.trim())
@@ -153,20 +148,14 @@ function runnerConfig(
   }
   return {
     vitest: {
-      configFile: absoluteRepoPath(
-        context.root,
-        stryker.vitestConfigFile as string,
-      ),
+      configFile: absoluteRepoPath(context.root, stryker.vitestConfigFile as string),
     },
   };
 }
 
-function resolvedThresholds(
-  stryker: MutationConfigStryker,
-): Record<string, number | null> {
+function resolvedThresholds(stryker: MutationConfigStryker): Record<string, number | null> {
   const thresholds = stryker.thresholds;
-  const breakThreshold =
-    thresholds?.break === undefined ? null : thresholds.break;
+  const breakThreshold = thresholds?.break === undefined ? null : thresholds.break;
   return {
     high: thresholds?.high ?? 100,
     low: thresholds?.low ?? 0,
@@ -175,12 +164,7 @@ function resolvedThresholds(
 }
 
 function ignorePatternsFor(stryker: MutationConfigStryker): string[] {
-  return [
-    ...new Set([
-      ...DEFAULT_IGNORE_PATTERNS,
-      ...withDefault(stryker.ignorePatterns, []),
-    ]),
-  ];
+  return [...new Set([...DEFAULT_IGNORE_PATTERNS, ...withDefault(stryker.ignorePatterns, [])])];
 }
 
 /**
@@ -209,17 +193,11 @@ export function buildStrykerJsConfig(
     ),
     thresholds: resolvedThresholds(stryker),
     incremental: withDefault(stryker.incremental, false),
-    incrementalFile: absoluteRepoPath(
-      context.root,
-      setupIncrementalPath(context.setup),
-    ),
+    incrementalFile: absoluteRepoPath(context.root, setupIncrementalPath(context.setup)),
     jsonReporter: {
       fileName: absoluteRepoPath(context.root, setupReportPath(context.setup)),
     },
-    tempDirName: absoluteRepoPath(
-      context.root,
-      setupSandboxPath(context.setup),
-    ),
+    tempDirName: absoluteRepoPath(context.root, setupSandboxPath(context.setup)),
     ignorePatterns: ignorePatternsFor(stryker),
   };
 }
@@ -273,8 +251,6 @@ export function dotNetReportPath(setup: string, name: string): string {
  * @param strykerConfig The consumer-provided Stryker.NET config object.
  * @returns Pretty JSON with a trailing newline.
  */
-export function renderDotNetConfig(
-  strykerConfig: Readonly<Record<string, unknown>>,
-): string {
+export function renderDotNetConfig(strykerConfig: Readonly<Record<string, unknown>>): string {
   return `${JSON.stringify(strykerConfig, null, 2)}\n`;
 }

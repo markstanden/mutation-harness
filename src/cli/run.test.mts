@@ -8,10 +8,7 @@ import type { EnvPort } from "../adapters/env.mts";
 import type { FileSystemPort } from "../adapters/fs.mts";
 import type { ProcessPort } from "../adapters/process.mts";
 import type { SubprocessPort } from "../adapters/subprocess.mts";
-import type {
-  MutationCommandOptions,
-  MutationCommandResult,
-} from "../core/mutation-commands.mts";
+import type { MutationCommandOptions, MutationCommandResult } from "../core/mutation-commands.mts";
 import { cliUsage, runCli, type CliPorts } from "./run.mts";
 
 const CONFIG_JSON = JSON.stringify({
@@ -58,8 +55,7 @@ function fakePorts({
     "/repo/tools/mutation/custom.json": CONFIG_JSON,
     "/repo/coverage/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     "/repo/.mutation-testing/report.json": REPORT,
-    "/repo/.mutation-testing/lcov.info":
-      "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
+    "/repo/.mutation-testing/lcov.info": "SF:src/core/a.mts\nDA:10,1\nend_of_record\n",
     "/repo/before.json": REPORT,
     "/repo/after.json": REPORT,
   } as Record<string, string>,
@@ -163,10 +159,7 @@ test("runCli without arguments reports missing command and usage", () => {
 
   // Assert
   assert.equal(status, 2);
-  assert.match(
-    fake.stderr.join(""),
-    /^missing command\nusage: mutation-harness/u,
-  );
+  assert.match(fake.stderr.join(""), /^missing command\nusage: mutation-harness/u);
 });
 
 for (const arg of ["--help", "-h"]) {
@@ -192,10 +185,7 @@ test("runCli unknown command reports an error and usage", () => {
 
   // Assert
   assert.equal(status, 2);
-  assert.match(
-    fake.stderr.join(""),
-    /^unknown command: frobnicate\nusage: mutation-harness/u,
-  );
+  assert.match(fake.stderr.join(""), /^unknown command: frobnicate\nusage: mutation-harness/u);
 });
 
 test("runCli subcommand help prints usage without reading config", () => {
@@ -227,10 +217,7 @@ test("runCli validate-config accepts a relative --config path", () => {
   const fake = fakePorts();
 
   // Act
-  const status = runCli(
-    ["validate-config", "--config", "tools/mutation/custom.json"],
-    fake.ports,
-  );
+  const status = runCli(["validate-config", "--config", "tools/mutation/custom.json"], fake.ports);
 
   // Assert
   assert.equal(status, 0);
@@ -312,10 +299,7 @@ test("runCli reports a config read error", () => {
 
   // Assert
   assert.equal(status, 2);
-  assert.match(
-    fake.stderr.join(""),
-    /^Failed to read mutation config .*disk error\n$/u,
-  );
+  assert.match(fake.stderr.join(""), /^Failed to read mutation config .*disk error\n$/u);
 });
 
 test("runCli rejects malformed config JSON", () => {
@@ -350,10 +334,7 @@ test("runCli rejects an invalid config schema before audit effects", () => {
   // Assert
   assert.equal(status, 2);
   assert.equal(fake.calls.length, 0);
-  assert.equal(
-    fake.stderr.join(""),
-    "unsupported mutation config schemaVersion: 1 (expected 3)\n",
-  );
+  assert.equal(fake.stderr.join(""), "unsupported mutation config schemaVersion: 1 (expected 3)\n");
 });
 
 test("runCli validate-config reports a missing repo reference", () => {
@@ -481,14 +462,8 @@ test("runCli summary writes summary files through injected fs", () => {
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(
-    fake.writes.has("/repo/.mutation-testing/summary/module-summary.md"),
-    true,
-  );
-  assert.equal(
-    fake.writes.has("/repo/.mutation-testing/summary/survivors.csv"),
-    true,
-  );
+  assert.equal(fake.writes.has("/repo/.mutation-testing/summary/module-summary.md"), true);
+  assert.equal(fake.writes.has("/repo/.mutation-testing/summary/survivors.csv"), true);
 });
 
 test("runCli baseline writes BASELINE.md through injected fs", () => {
@@ -501,10 +476,7 @@ test("runCli baseline writes BASELINE.md through injected fs", () => {
   // Assert
   assert.equal(status, 0);
   assert.equal(fake.writes.has("/repo/tools/mutation/BASELINE.md"), true);
-  assert.match(
-    fake.stdout.join(""),
-    /wrote \/repo\/tools\/mutation\/BASELINE\.md\n/u,
-  );
+  assert.match(fake.stdout.join(""), /wrote \/repo\/tools\/mutation\/BASELINE\.md\n/u);
 });
 
 test("runCli compare writes compare.md and logs totals", () => {
@@ -512,10 +484,7 @@ test("runCli compare writes compare.md and logs totals", () => {
   const fake = fakePorts();
 
   // Act
-  const status = runCli(
-    ["compare", "/repo/before.json", "/repo/after.json", "out"],
-    fake.ports,
-  );
+  const status = runCli(["compare", "/repo/before.json", "/repo/after.json", "out"], fake.ports);
 
   // Assert
   assert.equal(status, 0);
@@ -630,14 +599,8 @@ test("runCli audit --setup trial runs the selected setup in its own artefact dir
 
   // Assert
   assert.equal(status, 0);
-  assert.equal(
-    fake.writes.has("/repo/.mutation-testing/trial/stryker.config.mjs"),
-    true,
-  );
-  assert.equal(
-    fake.writes.has("/repo/.mutation-testing/trial/BASELINE.md"),
-    true,
-  );
+  assert.equal(fake.writes.has("/repo/.mutation-testing/trial/stryker.config.mjs"), true);
+  assert.equal(fake.writes.has("/repo/.mutation-testing/trial/BASELINE.md"), true);
   assert.equal(fake.writes.has("/repo/tools/mutation/BASELINE.md"), false);
 });
 
@@ -650,8 +613,7 @@ test("runCli validate-config rejects a bad named setup reference with setup pref
   const fake = fakePorts({
     files: {
       "/repo": "",
-      "/repo/tools/mutation/mutation-harness.config.json":
-        JSON.stringify(config),
+      "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify(config),
     },
   });
 
@@ -660,10 +622,7 @@ test("runCli validate-config rejects a bad named setup reference with setup pref
 
   // Assert
   assert.equal(status, 2);
-  assert.equal(
-    fake.stderr.join(""),
-    "setup trial: missing stryker.cwd path missing\n",
-  );
+  assert.equal(fake.stderr.join(""), "setup trial: missing stryker.cwd path missing\n");
 });
 
 test("runCli rejects an unknown --setup name", () => {
@@ -735,8 +694,7 @@ test("runCli validate-config --setup trial prefixes the named setup reference er
   const fake = fakePorts({
     files: {
       "/repo": "",
-      "/repo/tools/mutation/mutation-harness.config.json":
-        JSON.stringify(config),
+      "/repo/tools/mutation/mutation-harness.config.json": JSON.stringify(config),
     },
   });
 
@@ -745,8 +703,5 @@ test("runCli validate-config --setup trial prefixes the named setup reference er
 
   // Assert
   assert.equal(status, 2);
-  assert.equal(
-    fake.stderr.join(""),
-    "setup trial: missing stryker.cwd path missing\n",
-  );
+  assert.equal(fake.stderr.join(""), "setup trial: missing stryker.cwd path missing\n");
 });

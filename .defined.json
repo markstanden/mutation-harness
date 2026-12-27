@@ -1,5 +1,5 @@
 {
-  "version": "6d5532ff4efb",
+  "version": "8728b706b196",
   "coverage": {
     "node": {
       "command": "npm run test:coverage",

@@ -64,10 +64,7 @@ function fakeIo({
 test("validateMutationConfigReferences accepts a minimal config with no references", () => {
   // Act & Assert
   assert.equal(
-    validateMutationConfigReferences(
-      { schemaVersion: 3, setup: "default" },
-      fakeIo(),
-    ),
+    validateMutationConfigReferences({ schemaVersion: 3, setup: "default" }, fakeIo()),
     null,
   );
 });
@@ -154,10 +151,7 @@ test("validateMutationConfigReferences rejects a vitest config path outside the 
   const message = validateMutationConfigReferences(config, fakeIo());
 
   // Assert
-  assert.equal(
-    message,
-    "stryker.vitestConfigFile must stay inside the repository",
-  );
+  assert.equal(message, "stryker.vitestConfigFile must stay inside the repository");
 });
 
 test("validateMutationConfigReferences reports a missing vitest config file", () => {
@@ -198,10 +192,7 @@ test("validateMutationConfigReferences rejects a dotnet testProjectDir outside t
   const message = validateMutationConfigReferences(config, fakeIo());
 
   // Assert
-  assert.equal(
-    message,
-    "dotnet[0].testProjectDir must stay inside the repository",
-  );
+  assert.equal(message, "dotnet[0].testProjectDir must stay inside the repository");
 });
 
 test("validateMutationConfigReferences reports a missing dotnet testProjectDir", () => {
@@ -243,10 +234,7 @@ test("validateMutationConfigReferences rejects a coverage command that differs f
   const message = validateMutationConfigReferences(CONFIG, io);
 
   // Assert
-  assert.equal(
-    message,
-    "coverage.command must match .defined.json coverage.node.command",
-  );
+  assert.equal(message, "coverage.command must match .defined.json coverage.node.command");
 });
 
 test("validateMutationConfigReferences reports malformed .defined.json JSON", () => {
@@ -321,9 +309,6 @@ for (const row of MALFORMED_DEFINED_CASES) {
     const message = validateMutationConfigReferences(CONFIG, io);
 
     // Assert
-    assert.equal(
-      message,
-      "coverage.command must match .defined.json coverage.node.command",
-    );
+    assert.equal(message, "coverage.command must match .defined.json coverage.node.command");
   });
 }

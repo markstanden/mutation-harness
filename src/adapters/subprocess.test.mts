@@ -34,10 +34,7 @@ test("nodeSubprocess run captures stderr and non-zero status", () => {
 // Why use real subprocess here: the subprocess adapter wraps spawnSync; a missing fixed binary proves spawn-error diagnostics.
 test("nodeSubprocess run reports a spawn error for a missing binary", () => {
   // Act
-  const result = nodeSubprocess.run(
-    "/nonexistent/mutation-harness-missing",
-    [],
-  );
+  const result = nodeSubprocess.run("/nonexistent/mutation-harness-missing", []);
 
   // Assert
   assert.equal(result.status, 1);

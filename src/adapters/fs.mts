@@ -1,12 +1,6 @@
 // adapters/fs.mts — the filesystem capability and its node:fs adapter.
 
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 /** The filesystem capability the engine depends on. */
 export interface FileSystemPort {

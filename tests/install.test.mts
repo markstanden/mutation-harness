@@ -4,16 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  chmod,
-  cp,
-  mkdtemp,
-  mkdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, cp, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -176,19 +167,13 @@ async function runInstall({
   };
 }
 
-const checkoutScript = (fixture: Fixture): string =>
-  join(fixture.checkout, "cli", "install.sh");
-const standaloneScript = (fixture: Fixture): string =>
-  join(fixture.standalone, "install.sh");
-const installedPath = (fixture: Fixture): string =>
-  join(fixture.bin, "mutation-harness");
+const checkoutScript = (fixture: Fixture): string => join(fixture.checkout, "cli", "install.sh");
+const standaloneScript = (fixture: Fixture): string => join(fixture.standalone, "install.sh");
+const installedPath = (fixture: Fixture): string => join(fixture.bin, "mutation-harness");
 
 async function serveRelease(
   fixture: Fixture,
-  {
-    launcher,
-    installer,
-  }: { launcher?: string | Buffer; installer?: string | Buffer } = {},
+  { launcher, installer }: { launcher?: string | Buffer; installer?: string | Buffer } = {},
 ): Promise<Record<string, string>> {
   const servedLauncher = join(fixture.remote, "mutation-harness");
   const servedInstaller = join(fixture.remote, "install.sh");
@@ -283,10 +268,7 @@ test("the installed launcher reports the baked release tag", async () => {
 
     // Assert
     assert.equal(version.status, 0);
-    assert.match(
-      version.stdout,
-      new RegExp(`^mutation-harness ${REV}\\n`, "u"),
-    );
+    assert.match(version.stdout, new RegExp(`^mutation-harness ${REV}\\n`, "u"));
   });
 });
 
@@ -308,11 +290,7 @@ test("installs the launcher from a hex revision", async () => {
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${SHA}"`,
-      ),
-    );
+    assert.ok((await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${SHA}"`));
   });
 });
 
@@ -403,9 +381,7 @@ test("downloads the launcher at the latest release tag", async () => {
     // Assert
     assert.equal(result.status, 0, result.stderr);
     assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${REV_LATEST}"`,
-      ),
+      (await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${REV_LATEST}"`),
     );
   });
 });
@@ -534,11 +510,7 @@ test("installer honours MUTATION_HARNESS_REV", async () => {
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${REV}"`,
-      ),
-    );
+    assert.ok((await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${REV}"`));
   });
 });
 
@@ -577,11 +549,7 @@ test("installer uses checkout HEAD when no revision is given", async () => {
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${SHA}"`,
-      ),
-    );
+    assert.ok((await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${SHA}"`));
   });
 });
 
@@ -604,11 +572,7 @@ test("installer uses the checkout launcher for a short HEAD revision", async () 
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${short}"`,
-      ),
-    );
+    assert.ok((await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${short}"`));
   });
 });
 
@@ -634,11 +598,7 @@ test("installer chooses the highest numeric release tag from unordered output", 
 
     // Assert
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        'LAUNCHER_REV="v1.10.0"',
-      ),
-    );
+    assert.ok((await readFile(installedPath(fixture), "utf8")).includes('LAUNCHER_REV="v1.10.0"'));
   });
 });
 
@@ -648,10 +608,7 @@ test("installer downloads an explicit revision instead of the checkout copy", as
     await fakeGit(fixture.bin);
     await fakeCurl(fixture.bin);
     const tampered = join(fixture.checkout, "cli", "mutation-harness");
-    await writeFile(
-      tampered,
-      `${await readFile(LAUNCHER, "utf8")}\n# tampered checkout\n`,
-    );
+    await writeFile(tampered, `${await readFile(LAUNCHER, "utf8")}\n# tampered checkout\n`);
     const servedLauncher = join(fixture.remote, "mutation-harness");
     const servedInstaller = join(fixture.remote, "install.sh");
     await writeFile(servedLauncher, await readFile(LAUNCHER));
@@ -673,9 +630,7 @@ test("installer downloads an explicit revision instead of the checkout copy", as
     // Assert
     assert.equal(result.status, 0, result.stderr);
     assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${REV_LATEST}"`,
-      ),
+      (await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${REV_LATEST}"`),
     );
   });
 });
@@ -715,9 +670,7 @@ test("installer verifies a standalone latest tag against that tag's installer", 
     // Assert
     assert.equal(result.status, 0, result.stderr);
     assert.ok(
-      (await readFile(installedPath(fixture), "utf8")).includes(
-        `LAUNCHER_REV="${REV_LATEST}"`,
-      ),
+      (await readFile(installedPath(fixture), "utf8")).includes(`LAUNCHER_REV="${REV_LATEST}"`),
     );
   });
 });

@@ -267,9 +267,7 @@ function csvField(value: string): string {
  * @param lcov The report's bytes.
  * @returns One hit map per `SF:` record, keyed by the report's path.
  */
-export function lineHitsFromLcov(
-  lcov: string,
-): Map<string, Map<number, number>> {
+export function lineHitsFromLcov(lcov: string): Map<string, Map<number, number>> {
   const hits = new Map<string, Map<number, number>>();
   let current: Map<number, number> | null = null;
   for (const line of lcov.split("\n")) {
@@ -298,8 +296,7 @@ function moduleRow(
   mutants: readonly Mutant[],
   fileHits: ReadonlyMap<number, number>,
 ): ModuleRow {
-  const count = (status: string) =>
-    mutants.filter((mutant) => mutant.status === status).length;
+  const count = (status: string) => mutants.filter((mutant) => mutant.status === status).length;
   const killed = count("Killed");
   const timeout = count("Timeout");
   const survived = count("Survived");
@@ -323,10 +320,7 @@ function moduleRow(
     survivorLines: survivorLines.size,
     coveredSurvivorLines,
     score: percent(killed + timeout, valid).toFixed(2),
-    coveredScore: percent(
-      killed + timeout,
-      killed + timeout + survived,
-    ).toFixed(2),
+    coveredScore: percent(killed + timeout, killed + timeout + survived).toFixed(2),
   };
 }
 
@@ -338,9 +332,7 @@ function fanOutOf(values: readonly number[]): FanOut | null {
   const sorted = [...values].sort((left, right) => left - right);
   const middle = Math.floor(sorted.length / 2);
   const median =
-    sorted.length % 2 === 0
-      ? (sorted[middle - 1]! + sorted[middle]!) / 2
-      : sorted[middle]!;
+    sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
   const p90Index = Math.max(0, Math.ceil(sorted.length * 0.9) - 1);
   return {
     count: sorted.length,
@@ -370,8 +362,7 @@ function findNotCoveringTests(report: MutationReport): string[] {
     .filter(([, data]) => {
       const tests = data.tests ?? [];
       return (
-        tests.length > 0 &&
-        tests.every((test) => test.id === undefined || !covered.has(test.id))
+        tests.length > 0 && tests.every((test) => test.id === undefined || !covered.has(test.id))
       );
     })
     .map(([file]) => file)
@@ -380,8 +371,7 @@ function findNotCoveringTests(report: MutationReport): string[] {
 
 /** The per-module table and totals row as markdown. */
 function moduleTableMarkdown(rows: readonly ModuleRow[]): string[] {
-  const sum = (key: keyof ModuleRow) =>
-    rows.reduce((acc, row) => acc + Number(row[key]), 0);
+  const sum = (key: keyof ModuleRow) => rows.reduce((acc, row) => acc + Number(row[key]), 0);
   const total = sum("mutants");
   const killed = sum("killed");
   const survived = sum("survived");
@@ -412,8 +402,7 @@ function summaryMarkdown(
   notCoveringTests: readonly string[],
   timeoutFanOut: FanOut | null,
 ): string {
-  const sum = (key: keyof ModuleRow) =>
-    rows.reduce((acc, row) => acc + Number(row[key]), 0);
+  const sum = (key: keyof ModuleRow) => rows.reduce((acc, row) => acc + Number(row[key]), 0);
   const killed = sum("killed");
   const survived = sum("survived");
   const timeout = sum("timeout");
@@ -423,10 +412,7 @@ function summaryMarkdown(
 
   const lines: string[] = [];
   if (dryRunNetMs !== null) {
-    lines.push(
-      `Dry-run net: ${dryRunNetMs.toFixed(0)} ms (the timeout comparison input).`,
-      "",
-    );
+    lines.push(`Dry-run net: ${dryRunNetMs.toFixed(0)} ms (the timeout comparison input).`, "");
   }
   lines.push(
     ...moduleTableMarkdown(rows),
@@ -468,11 +454,8 @@ function summaryConsole({
   const mutators = Object.entries(survivorsByMutator).sort(
     (left, right) => right[1] - left[1] || codepointOrder(left[0], right[0]),
   );
-  const mutatorCounts = mutators
-    .map(([name, count]) => `${name}:${count}`)
-    .join(" ");
-  const valid =
-    totals.killed + totals.survived + totals.timeout + totals.noCoverage;
+  const mutatorCounts = mutators.map(([name, count]) => `${name}:${count}`).join(" ");
+  const valid = totals.killed + totals.survived + totals.timeout + totals.noCoverage;
   const lines = [
     `total=${totals.mutants} killed=${totals.killed} survived=${totals.survived} timeout=${totals.timeout} noCoverage=${totals.noCoverage} strict=${percent(totals.killed, valid).toFixed(2)}%`,
   ];
@@ -492,10 +475,7 @@ function summaryConsole({
     "top modules by survivors:",
     ...rows
       .slice(0, 12)
-      .map(
-        (row) =>
-          `  ${String(row.survived).padStart(4)} ${row.score.padStart(6)}% ${row.file}`,
-      ),
+      .map((row) => `  ${String(row.survived).padStart(4)} ${row.score.padStart(6)}% ${row.file}`),
     `survivors by mutator: ${mutatorCounts}`,
   );
   return lines;
@@ -519,13 +499,7 @@ export interface MutantRecord {
  * @param input.mutant The mutant to record.
  * @returns The status key, optional survivor mutator and optional ledger row.
  */
-export function mutantRecord({
-  file,
-  mutant,
-}: {
-  file: string;
-  mutant: Mutant;
-}): MutantRecord {
+export function mutantRecord({ file, mutant }: { file: string; mutant: Mutant }): MutantRecord {
   return {
     status: mutant.status,
     survivorMutator: mutant.status === "Survived" ? mutant.mutatorName : null,
@@ -611,9 +585,7 @@ export function summariseMutation({
     for (const [status, count] of Object.entries(fileSummary.mutantsByStatus)) {
       mutantsByStatus[status] = (mutantsByStatus[status] ?? 0) + count;
     }
-    for (const [mutator, count] of Object.entries(
-      fileSummary.survivorsByMutator,
-    )) {
+    for (const [mutator, count] of Object.entries(fileSummary.survivorsByMutator)) {
       survivorsByMutator[mutator] = (survivorsByMutator[mutator] ?? 0) + count;
     }
     ledgerRows.push(...fileSummary.ledgerRows);
@@ -622,11 +594,9 @@ export function summariseMutation({
   }
 
   rows.sort(
-    (left, right) =>
-      right.survived - left.survived || codepointOrder(left.file, right.file),
+    (left, right) => right.survived - left.survived || codepointOrder(left.file, right.file),
   );
-  const sum = (key: keyof ModuleRow) =>
-    rows.reduce((acc, row) => acc + Number(row[key]), 0);
+  const sum = (key: keyof ModuleRow) => rows.reduce((acc, row) => acc + Number(row[key]), 0);
   const totals = {
     mutants: sum("mutants"),
     killed: sum("killed"),
@@ -645,12 +615,7 @@ export function summariseMutation({
     notCoveringTests,
     timeoutFanOut,
     ledger: ledgerRows.join("\n") + "\n",
-    markdown: summaryMarkdown(
-      rows,
-      dryRunNetMs,
-      notCoveringTests,
-      timeoutFanOut,
-    ),
+    markdown: summaryMarkdown(rows, dryRunNetMs, notCoveringTests, timeoutFanOut),
     console: summaryConsole({
       rows,
       totals,
@@ -664,9 +629,7 @@ export function summariseMutation({
 }
 
 /** Count mutant statuses and calculate a .NET Stryker score. */
-function summariseDotNetMutants(
-  mutants: readonly Mutant[],
-): DotNetMutationSummary {
+function summariseDotNetMutants(mutants: readonly Mutant[]): DotNetMutationSummary {
   let ignored = 0;
   let killed = 0;
   let survived = 0;
@@ -696,8 +659,7 @@ function summariseDotNetMutants(
   }
   const created = mutants.length;
   const scored = killed + survived + timeout + noCoverage;
-  const score =
-    scored === 0 ? "0.00" : (((killed + timeout) / scored) * 100).toFixed(2);
+  const score = scored === 0 ? "0.00" : (((killed + timeout) / scored) * 100).toFixed(2);
   return {
     created,
     ignored,
@@ -712,9 +674,7 @@ function summariseDotNetMutants(
 }
 
 function summariseDotNetReport(report: MutationReport): DotNetMutationSummary {
-  return summariseDotNetMutants(
-    Object.values(report.files).flatMap((file) => file.mutants),
-  );
+  return summariseDotNetMutants(Object.values(report.files).flatMap((file) => file.mutants));
 }
 
 function renderTable(
@@ -735,9 +695,7 @@ function renderTable(
     `| ${cells
       .map((cell, index) => {
         const width = widths[index] as number;
-        return alignments[index] === "right"
-          ? cell.padStart(width)
-          : cell.padEnd(width);
+        return alignments[index] === "right" ? cell.padStart(width) : cell.padEnd(width);
       })
       .join(" | ")} |`;
   const separators = widths.map((width, index) =>
@@ -745,11 +703,7 @@ function renderTable(
       ? `${"-".repeat(Math.max(width - 1, 1))}:`
       : "-".repeat(Math.max(width, 1)),
   );
-  return [
-    formatRow(headers),
-    formatRow(separators),
-    ...textRows.map(formatRow),
-  ];
+  return [formatRow(headers), formatRow(separators), ...textRows.map(formatRow)];
 }
 
 function summaryCells(summary: DotNetMutationSummary): string[] {
@@ -784,8 +738,7 @@ function moduleIdentity(path: string): { group: string; name: string } {
 }
 
 function aggregateRows(rows: readonly ModuleRow[]): Omit<ModuleRow, "file"> {
-  const sum = (key: keyof ModuleRow) =>
-    rows.reduce((acc, row) => acc + Number(row[key]), 0);
+  const sum = (key: keyof ModuleRow) => rows.reduce((acc, row) => acc + Number(row[key]), 0);
   const mutants = sum("mutants");
   const killed = sum("killed");
   const survived = sum("survived");
@@ -801,17 +754,11 @@ function aggregateRows(rows: readonly ModuleRow[]): Omit<ModuleRow, "file"> {
     survivorLines: sum("survivorLines"),
     coveredSurvivorLines: sum("coveredSurvivorLines"),
     score: percent(killed + timeout, valid).toFixed(2),
-    coveredScore: percent(
-      killed + timeout,
-      killed + timeout + survived,
-    ).toFixed(2),
+    coveredScore: percent(killed + timeout, killed + timeout + survived).toFixed(2),
   };
 }
 
-function groupedModuleTable(
-  report: MutationReport,
-  summary: MutationSummary,
-): string[] {
+function groupedModuleTable(report: MutationReport, summary: MutationSummary): string[] {
   const rowByFile = new Map(summary.rows.map((row) => [row.file, row]));
   const identities: ModuleRowIdentity[] = Object.keys(report.files)
     .map((path) => ({
@@ -819,22 +766,15 @@ function groupedModuleTable(
       ...moduleIdentity(path),
     }))
     .sort((left, right) => codepointOrder(left.path, right.path));
-  const groups = [...new Set(identities.map((row) => row.group))].sort(
-    codepointOrder,
-  );
+  const groups = [...new Set(identities.map((row) => row.group))].sort(codepointOrder);
   const rows: string[][] = [];
   for (const group of groups) {
     const groupRows = identities
       .filter((identity) => identity.group === group)
       .map((identity) => rowByFile.get(identity.path)!);
     rows.push([`\`${group}\``, ...moduleRowCells(aggregateRows(groupRows))]);
-    for (const identity of identities.filter(
-      (candidate) => candidate.group === group,
-    )) {
-      rows.push([
-        `\`${identity.name}\``,
-        ...moduleRowCells(rowByFile.get(identity.path)!),
-      ]);
+    for (const identity of identities.filter((candidate) => candidate.group === group)) {
+      rows.push([`\`${identity.name}\``, ...moduleRowCells(rowByFile.get(identity.path)!)]);
     }
   }
   const all = aggregateRows(summary.rows);
@@ -863,18 +803,7 @@ function groupedModuleTable(
       "Survivor lines",
       "Covered survivor lines",
     ],
-    [
-      "left",
-      "right",
-      "right",
-      "right",
-      "right",
-      "right",
-      "right",
-      "right",
-      "right",
-      "right",
-    ],
+    ["left", "right", "right", "right", "right", "right", "right", "right", "right", "right"],
     rows,
   );
 }
@@ -917,18 +846,7 @@ function renderDotNetSection(dotnet: readonly NamedMutationReport[]): string[] {
         "Errors",
         "Score",
       ],
-      [
-        "left",
-        "right",
-        "right",
-        "right",
-        "right",
-        "right",
-        "right",
-        "right",
-        "right",
-        "right",
-      ],
+      ["left", "right", "right", "right", "right", "right", "right", "right", "right", "right"],
       dotnetRows,
     ),
     "",
@@ -950,10 +868,8 @@ function renderScriptSection(
   });
   const { totals } = summary;
   const errors =
-    (summary.mutantsByStatus.RuntimeError ?? 0) +
-    (summary.mutantsByStatus.CompileError ?? 0);
-  const valid =
-    totals.killed + totals.survived + totals.timeout + totals.noCoverage;
+    (summary.mutantsByStatus.RuntimeError ?? 0) + (summary.mutantsByStatus.CompileError ?? 0);
+  const valid = totals.killed + totals.survived + totals.timeout + totals.noCoverage;
   const totalScore = percent(totals.killed + totals.timeout, valid);
   const coveredScore = percent(
     totals.killed + totals.timeout,
@@ -970,9 +886,7 @@ function renderScriptSection(
     `- **Scores:** ${totalScore.toFixed(2)}% total, ${coveredScore.toFixed(2)}% covered, ${strictScore.toFixed(2)}% strict kills (timeouts excluded).`,
   ];
   if (dryRunNetMs !== null) {
-    lines.push(
-      `- **Dry-run net:** ${dryRunNetMs.toFixed(0)} ms (the timeout comparison input).`,
-    );
+    lines.push(`- **Dry-run net:** ${dryRunNetMs.toFixed(0)} ms (the timeout comparison input).`);
   }
   if (summary.timeoutFanOut !== null) {
     lines.push(
@@ -980,12 +894,8 @@ function renderScriptSection(
     );
   }
   if (summary.notCoveringTests.length > 0) {
-    const files = summary.notCoveringTests
-      .map((file) => `\`${file}\``)
-      .join(", ");
-    lines.push(
-      `- **Not covering:** ${summary.notCoveringTests.length} — ${files}.`,
-    );
+    const files = summary.notCoveringTests.map((file) => `\`${file}\``).join(", ");
+    lines.push(`- **Not covering:** ${summary.notCoveringTests.length} — ${files}.`);
   }
   lines.push(
     "",
@@ -1020,9 +930,7 @@ export function renderMutationBaseline(
     ...renderDotNetSection(reports.dotnet ?? []),
   ];
   if (reports.scripts !== undefined) {
-    lines.push(
-      ...renderScriptSection(reports.scripts, options.lcov ?? "", dryRunNetMs),
-    );
+    lines.push(...renderScriptSection(reports.scripts, options.lcov ?? "", dryRunNetMs));
   }
   return lines.join("\n");
 }
@@ -1081,8 +989,7 @@ export function parseSurvivorsCsv(text: string): Survivor[] {
     if (line.trim() === "") {
       continue;
     }
-    const [file, lineNumber, column, status, mutator, replacement] =
-      csvFields(line);
+    const [file, lineNumber, column, status, mutator, replacement] = csvFields(line);
     if (
       file === undefined ||
       lineNumber === undefined ||
@@ -1232,14 +1139,8 @@ function conversionRow({
  * @param after The later Stryker report.
  * @returns The survivor churn plus status conversions.
  */
-export function compareMutationReports(
-  before: MutationReport,
-  after: MutationReport,
-): ReportDiff {
-  const diff = compareSurvivors(
-    reportSurvivors(before),
-    reportSurvivors(after),
-  );
+export function compareMutationReports(before: MutationReport, after: MutationReport): ReportDiff {
+  const diff = compareSurvivors(reportSurvivors(before), reportSurvivors(after));
   const afterTimeouts = timeoutsByKey(after);
   const beforeTimeouts = timeoutsByKey(before);
   const conversions: MutantConversion[] = [];
@@ -1328,8 +1229,7 @@ export function compareReport(
       right.added +
         right.removed +
         right.converted -
-        (left.added + left.removed + left.converted) ||
-      codepointOrder(left.file, right.file),
+        (left.added + left.removed + left.converted) || codepointOrder(left.file, right.file),
   );
   const conversionLines = conversions.map((entry) => {
     const replacement = entry.replacement.replaceAll("\n", String.raw`\n`);
@@ -1340,15 +1240,12 @@ export function compareReport(
       "| Module | Added | Removed | Converted |",
       "| --- | ---: | ---: | ---: |",
       ...ordered.map(
-        (entry) =>
-          `| \`${entry.file}\` | ${entry.added} | ${entry.removed} | ${entry.converted} |`,
+        (entry) => `| \`${entry.file}\` | ${entry.added} | ${entry.removed} | ${entry.converted} |`,
       ),
       `| **All** | **${diff.added.length}** | **${diff.removed.length}** | **${conversions.length}** |`,
       "",
       `Unchanged survivors: **${diff.unchanged}**.`,
-      ...(conversionLines.length > 0
-        ? ["", "## Conversions", "", ...conversionLines]
-        : []),
+      ...(conversionLines.length > 0 ? ["", "## Conversions", "", ...conversionLines] : []),
     ].join("\n") + "\n";
   return {
     rows: ordered,

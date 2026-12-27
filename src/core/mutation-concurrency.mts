@@ -19,9 +19,7 @@ export type MutationConcurrencyResult =
  * @param raw The raw environment value, if set.
  * @returns The resolved concurrency or an error message.
  */
-export function parseMutationConcurrency(
-  raw: string | undefined,
-): MutationConcurrencyResult {
+export function parseMutationConcurrency(raw: string | undefined): MutationConcurrencyResult {
   if (raw === undefined || raw === "") {
     return { kind: "ok", concurrency: DEFAULT_MUTATION_CONCURRENCY };
   }

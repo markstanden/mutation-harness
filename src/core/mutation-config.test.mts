@@ -39,10 +39,10 @@ function withSetup(
 
 test("parseMutationConfig accepts a minimal schemaVersion 3 default setup", () => {
   // Act & Assert
-  assert.deepEqual(
-    parseMutationConfig({ schemaVersion: 3, setups: { default: {} } }),
-    { kind: "ok", config: { schemaVersion: 3, setups: { default: {} } } },
-  );
+  assert.deepEqual(parseMutationConfig({ schemaVersion: 3, setups: { default: {} } }), {
+    kind: "ok",
+    config: { schemaVersion: 3, setups: { default: {} } },
+  });
 });
 
 test("parseMutationConfig accepts a complete default setup and shared sections", () => {
@@ -80,9 +80,7 @@ test("parseMutationConfig accepts a digest-only image and a vitest default setup
     "ghcr.io/markstanden/mutation-harness-node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
   // Act
-  const result = parseMutationConfig(
-    withSetup({ stryker: VITEST }, { image: digestOnly }),
-  );
+  const result = parseMutationConfig(withSetup({ stryker: VITEST }, { image: digestOnly }));
 
   // Assert
   assert.deepEqual(result, {
@@ -293,8 +291,7 @@ const INVALID_CONFIG_CASES = [
       image: "ghcr.io/markstanden/mutation-harness-node:v1.2.3",
       setups: { default: {} },
     },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+    fragment: "image must be a digest-pinned reference ending in @sha256:<64 hex>",
   },
   {
     scenario: "a 63-hex digest",
@@ -303,8 +300,7 @@ const INVALID_CONFIG_CASES = [
       image: `ghcr.io/markstanden/mutation-harness-node@sha256:${"a".repeat(63)}`,
       setups: { default: {} },
     },
-    fragment:
-      "image must be a digest-pinned reference ending in @sha256:<64 hex>",
+    fragment: "image must be a digest-pinned reference ending in @sha256:<64 hex>",
   },
   {
     scenario: "a mutable latest tag even with a digest",
@@ -391,82 +387,70 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "a tap config with vitestConfigFile",
     input: withSetup({ stryker: { ...TAP, vitestConfigFile: "x" } }),
-    fragment:
-      "setups.default: stryker.vitestConfigFile is not valid for the tap runner",
+    fragment: "setups.default: stryker.vitestConfigFile is not valid for the tap runner",
   },
   {
     scenario: "a tap config without testGlobs",
     input: withSetup({
       stryker: { cwd: ".", runner: "tap", mutate: ["src/**"] },
     }),
-    fragment:
-      "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
     scenario: "empty testGlobs",
     input: withSetup({ stryker: { ...TAP, testGlobs: [] } }),
-    fragment:
-      "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
     scenario: "a tap config with blank testGlobs entry",
     input: withSetup({ stryker: { ...TAP, testGlobs: [" "] } }),
-    fragment:
-      "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.testGlobs must be a non-empty array of non-empty strings",
   },
   {
     scenario: "a vitest config with testGlobs",
     input: withSetup({ stryker: { ...VITEST, testGlobs: ["*.test.ts"] } }),
-    fragment:
-      "setups.default: stryker.testGlobs is not valid for the vitest runner",
+    fragment: "setups.default: stryker.testGlobs is not valid for the vitest runner",
   },
   {
     scenario: "a vitest config without vitestConfigFile",
     input: withSetup({
       stryker: { cwd: ".", runner: "vitest", mutate: ["src/**"] },
     }),
-    fragment:
-      "setups.default: stryker.vitestConfigFile must be a non-empty string",
+    fragment: "setups.default: stryker.vitestConfigFile must be a non-empty string",
   },
   {
     scenario: "a vitest config with excludedTests",
     input: withSetup({
       stryker: { ...VITEST, excludedTests: { "a.test.ts": "reason" } },
     }),
-    fragment:
-      "setups.default: stryker.excludedTests is not valid for the vitest runner",
+    fragment: "setups.default: stryker.excludedTests is not valid for the vitest runner",
   },
   {
     scenario: "non-array mutate",
     input: withSetup({ stryker: { ...TAP, mutate: "src/**" } }),
-    fragment:
-      "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
   },
   {
     scenario: "empty mutate",
     input: withSetup({ stryker: { ...TAP, mutate: [] } }),
-    fragment:
-      "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
   },
   {
     scenario: "blank mutate entry",
     input: withSetup({ stryker: { ...TAP, mutate: ["src/**", " "] } }),
-    fragment:
-      "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
+    fragment: "setups.default: stryker.mutate must be a non-empty array of non-empty strings",
   },
   {
     scenario: "non-object excludedTests",
     input: withSetup({ stryker: { ...TAP, excludedTests: [] } }),
-    fragment:
-      "setups.default: stryker.excludedTests must map test paths to non-empty reasons",
+    fragment: "setups.default: stryker.excludedTests must map test paths to non-empty reasons",
   },
   {
     scenario: "blank excludedTests reason",
     input: withSetup({
       stryker: { ...TAP, excludedTests: { "a.test.ts": " " } },
     }),
-    fragment:
-      "setups.default: stryker.excludedTests must map test paths to non-empty reasons",
+    fragment: "setups.default: stryker.excludedTests must map test paths to non-empty reasons",
   },
   {
     scenario: "a non-positive timeoutMS",
@@ -476,20 +460,17 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "a negative timeoutFactor",
     input: withSetup({ stryker: { ...TAP, timeoutFactor: -1 } }),
-    fragment:
-      "setups.default: stryker.timeoutFactor must be a non-negative finite number",
+    fragment: "setups.default: stryker.timeoutFactor must be a non-negative finite number",
   },
   {
     scenario: "a non-number timeoutFactor",
     input: withSetup({ stryker: { ...TAP, timeoutFactor: "fast" } }),
-    fragment:
-      "setups.default: stryker.timeoutFactor must be a non-negative finite number",
+    fragment: "setups.default: stryker.timeoutFactor must be a non-negative finite number",
   },
   {
     scenario: "a zero dryRunTimeoutMinutes",
     input: withSetup({ stryker: { ...TAP, dryRunTimeoutMinutes: 0 } }),
-    fragment:
-      "setups.default: stryker.dryRunTimeoutMinutes must be a positive number",
+    fragment: "setups.default: stryker.dryRunTimeoutMinutes must be a positive number",
   },
   {
     scenario: "non-object thresholds",
@@ -509,8 +490,7 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "an invalid thresholds.break",
     input: withSetup({ stryker: { ...TAP, thresholds: { break: "0" } } }),
-    fragment:
-      "setups.default: stryker.thresholds.break must be a number or null",
+    fragment: "setups.default: stryker.thresholds.break must be a number or null",
   },
   {
     scenario: "a non-boolean incremental",
@@ -520,14 +500,12 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "non-array ignorePatterns",
     input: withSetup({ stryker: { ...TAP, ignorePatterns: "dist/**" } }),
-    fragment:
-      "setups.default: stryker.ignorePatterns must be an array of non-empty strings",
+    fragment: "setups.default: stryker.ignorePatterns must be an array of non-empty strings",
   },
   {
     scenario: "blank ignorePatterns entry",
     input: withSetup({ stryker: { ...TAP, ignorePatterns: [" "] } }),
-    fragment:
-      "setups.default: stryker.ignorePatterns must be an array of non-empty strings",
+    fragment: "setups.default: stryker.ignorePatterns must be an array of non-empty strings",
   },
   {
     scenario: "non-array dotnet section",
@@ -547,8 +525,7 @@ const INVALID_CONFIG_CASES = [
   {
     scenario: "missing dotnet testProjectDir",
     input: withSetup({ dotnet: [{ ...DOTNET, testProjectDir: "" }] }),
-    fragment:
-      "setups.default: dotnet[0].testProjectDir must be a non-empty string",
+    fragment: "setups.default: dotnet[0].testProjectDir must be a non-empty string",
   },
   {
     scenario: "non-object dotnet strykerConfig",
@@ -702,9 +679,7 @@ for (const name of ["constructor", "__proto__", "toString"]) {
 test("parseMutationConfigText parses valid JSON config", () => {
   // Act & Assert
   assert.deepEqual(
-    parseMutationConfigText(
-      JSON.stringify({ schemaVersion: 3, setups: { default: {} } }),
-    ),
+    parseMutationConfigText(JSON.stringify({ schemaVersion: 3, setups: { default: {} } })),
     {
       kind: "ok",
       config: { schemaVersion: 3, setups: { default: {} } },
@@ -718,8 +693,5 @@ test("parseMutationConfigText reports a stable prefix for malformed JSON", () =>
 
   // Assert
   assert.equal(result.kind, "error");
-  assert.match(
-    result.kind === "error" ? result.message : "",
-    /^invalid mutation config JSON: /u,
-  );
+  assert.match(result.kind === "error" ? result.message : "", /^invalid mutation config JSON: /u);
 });

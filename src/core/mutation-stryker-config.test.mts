@@ -91,12 +91,7 @@ test("buildStrykerJsConfig builds the tap defaults with absolute engine artefact
     incrementalFile: "/repo/.mutation-testing/incremental.json",
     jsonReporter: { fileName: "/repo/.mutation-testing/report.json" },
     tempDirName: "/repo/.mutation-testing/sandbox",
-    ignorePatterns: [
-      ".mutation-testing/**",
-      "coverage/**",
-      ".git/**",
-      "**/node_modules/**",
-    ],
+    ignorePatterns: [".mutation-testing/**", "coverage/**", ".git/**", "**/node_modules/**"],
   });
 });
 
@@ -182,10 +177,7 @@ test("renderStrykerJsConfigModule renders one generated ESM default export", () 
 
 test("dotNetConfigPath places a lowercased target config under the artefact directory", () => {
   // Act & Assert
-  assert.equal(
-    dotNetConfigPath("default", "Core"),
-    ".mutation-testing/stryker-core.json",
-  );
+  assert.equal(dotNetConfigPath("default", "Core"), ".mutation-testing/stryker-core.json");
 });
 
 test("renderDotNetConfig renders pretty JSON with a trailing newline", () => {
@@ -195,10 +187,7 @@ test("renderDotNetConfig renders pretty JSON with a trailing newline", () => {
   });
 
   // Assert
-  assert.equal(
-    text,
-    '{\n  "stryker-config": {\n    "project": "Core.csproj"\n  }\n}\n',
-  );
+  assert.equal(text, '{\n  "stryker-config": {\n    "project": "Core.csproj"\n  }\n}\n');
 });
 
 test("setup artefact paths keep the default layout and isolate named setups", () => {
@@ -243,15 +232,11 @@ test("setup artefact paths keep the default layout and isolate named setups", ()
     defaultDotNetOutput: ".mutation-testing/core",
     namedDotNetOutput: ".mutation-testing/trial/core",
     defaultDotNetReport: ".mutation-testing/core/reports/mutation-report.json",
-    namedDotNetReport:
-      ".mutation-testing/trial/core/reports/mutation-report.json",
+    namedDotNetReport: ".mutation-testing/trial/core/reports/mutation-report.json",
   });
 });
 
 test("dotNetConfigPath isolates a named setup config", () => {
   // Act & Assert
-  assert.equal(
-    dotNetConfigPath("trial", "Core"),
-    ".mutation-testing/trial/stryker-core.json",
-  );
+  assert.equal(dotNetConfigPath("trial", "Core"), ".mutation-testing/trial/stryker-core.json");
 });
