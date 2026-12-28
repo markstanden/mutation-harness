@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { cliUsage } from "./run.mts";
 
+// Why use ambient-environment here: the test sets a controlled argv vector and restores it in finally.
 test("main entry prints usage after --help and sets exit code zero", async () => {
   // Arrange
   const originalArgv = [...process.argv];
